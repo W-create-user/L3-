@@ -8,6 +8,7 @@ from pathlib import Path
 import subprocess
 import sys
 import time
+from experiments.source_evidence import source_evidence
 
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -34,12 +35,14 @@ def cases(output, profile):
         "--output", str(output / "mab-goal"),
     )
     yield "mab-receipts", ("-m", "experiments.verify_b_freeze_receipts", "--output", str(output / "mab-receipts"))
+    yield "mab-target-revision", ("-m", "experiments.verify_requirements_repair", "--output", str(output / "mab-target-revision"))
 
 
 def run(output, profile):
     output = output.resolve()
     output.mkdir(parents=True, exist_ok=False)
     environment = {**os.environ, "OPENBLAS_NUM_THREADS": "1", "OMP_NUM_THREADS": "1", "PYTHONUTF8": "1"}
+    sources = source_evidence(ROOT)
     results = []
     for name, args in cases(output, profile):
         log = output / f"{name}.log"
@@ -61,7 +64,8 @@ def run(output, profile):
     success = all(entry["exit_code"] == 0 for entry in results)
     commit = subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=ROOT, text=True).strip()
     (output / "report.json").write_text(
-        json.dumps({"commit": commit, "python": sys.version.split()[0], "profile": profile,
+        json.dumps({"commit": commit, "source_evidence": sources,
+                    "python": sys.version.split()[0], "profile": profile,
                     "public_simulation_only": True, "blind_holdout_executed": False,
                     "passed": success, "cases": results}, indent=2) + "\n",
         encoding="utf-8",

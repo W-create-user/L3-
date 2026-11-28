@@ -107,6 +107,10 @@ class MultiAgentSystem:
             raise ValueError('reset must be boolean')
         if self.scheduler.active_agent_tasks or self.executor._pending:
             raise RuntimeError('Outstanding assignments or action requests must be resolved before resuming')
+        if self.history and not reset:
+            failure = self.history[-1]['summary'].get('failure_classification', {})
+            if failure.get('failure_type') == 'execution_result_unknown':
+                raise RuntimeError('Uncertain execution requires reconciliation or an explicit new simulation episode')
         if reset:
             self._transition('takeover_requested', 'human_requested_new_episode', operator=operator, note=reason)
             self.executor.reset(seed=seed)

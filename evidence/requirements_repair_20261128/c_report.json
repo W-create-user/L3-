@@ -1,0 +1,40 @@
+{
+  "revision": "5fd22b1791aef6db9ee69a356a1a1b522661b919",
+  "python": "3.12.14",
+  "scope": "public C simulation",
+  "checks": {
+    "main-tests": "passed",
+    "scheduling-tests": "passed",
+    "wire-tests": "passed",
+    "local-communication": "passed",
+    "local-atropine": "passed",
+    "paired-scheduling": "passed",
+    "train-candidates": "passed",
+    "atropine-delayed": "passed",
+    "atropine-owner-exit": "passed",
+    "learning-gated": "passed"
+  },
+  "status": "passed",
+  "local_atropine_cases": 10,
+  "scheduling": {
+    "jobs": 1260,
+    "completed": 1260,
+    "overlapping_awards": 0,
+    "old_feedback_rejected": 11
+  },
+  "learning": {
+    "candidates": 6,
+    "evaluation_mean": {
+      "fixed_zero": -2.8062640185561833,
+      "single_shared_p": -0.42483416261487733,
+      "maddpg": -0.7965012677659823
+    },
+    "rebuilt_weight_sha256": "577f457e0fb252916264c0bb674569854a7782e026489afb201d97a868bde602",
+    "archived_weight_sha256": "577f457e0fb252916264c0bb674569854a7782e026489afb201d97a868bde602"
+  },
+  "communication": {
+    "delayed_reply_reconciled": true,
+    "owner_exit_left_locked": true,
+    "learning_fixture_gate_passed": true
+  }
+}

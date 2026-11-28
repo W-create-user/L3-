@@ -8,7 +8,8 @@ from l3_system.planning.goals import validate_goal_spec, validate_registry
 
 
 class OperatorSession:
-    def __init__(self, system, environment, goal=None, registry=None, *, separate_confirmation=False):
+    def __init__(self, system, environment, goal=None, registry=None, *, separate_confirmation=False,
+                 controller='reference'):
         if (goal is None) != (registry is None):
             raise ValueError("Supply both a GoalSpec and its registry")
         self.system = system
@@ -16,6 +17,9 @@ class OperatorSession:
         self.environment = environment
         self.registry = validate_registry(registry) if registry is not None else None
         self.goal = validate_goal_spec(goal, self.registry) if goal is not None else None
+        self.controller = controller
+        from l3_system.integration import build_goal_policy
+        build_goal_policy(system.executor.adapter, self.goal, self.registry, controller)
         if self.goal is not None and self.goal["environment_id"] != environment:
             raise ValueError("GoalSpec does not belong to this environment")
         self.acknowledged = None
@@ -73,6 +77,8 @@ class OperatorSession:
         candidate["goal_id"] = str(uuid4())
         candidate["target_range"] = {"lower": float(lower), "upper": float(upper)}
         candidate = validate_goal_spec(candidate, self.registry)
+        from l3_system.integration import build_goal_policy
+        build_goal_policy(self.adapter, candidate, self.registry, self.controller)
         self.record("operator_revised_goal", operator, reason,
                     previous_goal_id=self.goal["goal_id"], revised_goal=candidate)
         self.goal = candidate
@@ -106,8 +112,11 @@ class OperatorSession:
         if self.goal is None:
             result = self.system.run_cycle()
         else:
+            from l3_system.integration import build_goal_policy
             result = run_numeric_goal(self.system, self.goal, self.registry,
-                                      environment=self.environment, timeout_seconds=60)
+                                      environment=self.environment, timeout_seconds=60,
+                                      policy=build_goal_policy(self.adapter, self.goal, self.registry, self.controller))
+            result['summary']['controller'] = self.controller
             self.last_goal_result = result
         self.updated_at = datetime.now(timezone.utc).isoformat()
         return result

@@ -1,0 +1,75 @@
+test_process_rejection_never_automatically_regenerates (l3_system.tests.test_requirements_repair.RepairTests.test_process_rejection_never_automatically_regenerates) ... FAIL
+test_final_review_rejection_keeps_its_actual_rule (l3_system.tests.test_requirements_repair.RepairTests.test_final_review_rejection_keeps_its_actual_rule) ... FAIL
+test_unknown_receipt_cannot_resume_via_lower_level_api (l3_system.tests.test_requirements_repair.RepairTests.test_unknown_receipt_cannot_resume_via_lower_level_api) ... FAIL
+test_clipped_observation_cannot_falsely_satisfy_goal (l3_system.tests.test_requirements_repair.RepairTests.test_clipped_observation_cannot_falsely_satisfy_goal) ... FAIL
+test_invalid_preclip_state_blocks_post_execution (l3_system.tests.test_requirements_repair.RepairTests.test_invalid_preclip_state_blocks_post_execution) ... FAIL
+
+======================================================================
+FAIL: test_process_rejection_never_automatically_regenerates (l3_system.tests.test_requirements_repair.RepairTests.test_process_rejection_never_automatically_regenerates)
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "/tmp/l3-original/l3_system/tests/test_requirements_repair.py", line 32, in test_process_rejection_never_automatically_regenerates
+    self.assertEqual(len(self.system.history), 1)
+AssertionError: 3 != 1
+
+======================================================================
+FAIL: test_final_review_rejection_keeps_its_actual_rule (l3_system.tests.test_requirements_repair.RepairTests.test_final_review_rejection_keeps_its_actual_rule)
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "/tmp/l3-original/l3_system/tests/test_requirements_repair.py", line 46, in test_final_review_rejection_keeps_its_actual_rule
+    self.assertEqual(len(self.system.history), 1)
+AssertionError: 2 != 1
+
+======================================================================
+FAIL: test_unknown_receipt_cannot_resume_via_lower_level_api (l3_system.tests.test_requirements_repair.RepairTests.test_unknown_receipt_cannot_resume_via_lower_level_api)
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "/tmp/l3-original/l3_system/tests/test_requirements_repair.py", line 57, in test_unknown_receipt_cannot_resume_via_lower_level_api
+    with self.assertRaisesRegex(RuntimeError, 'Uncertain execution'):
+         ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+AssertionError: RuntimeError not raised
+
+======================================================================
+FAIL: test_clipped_observation_cannot_falsely_satisfy_goal (l3_system.tests.test_requirements_repair.RepairTests.test_clipped_observation_cannot_falsely_satisfy_goal)
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "/tmp/l3-original/l3_system/tests/test_requirements_repair.py", line 73, in test_clipped_observation_cannot_falsely_satisfy_goal
+    self.assertEqual(result['summary']['status'], 'failed')
+AssertionError: 'succeeded' != 'failed'
+- succeeded
++ failed
+
+
+======================================================================
+FAIL: test_invalid_preclip_state_blocks_post_execution (l3_system.tests.test_requirements_repair.RepairTests.test_invalid_preclip_state_blocks_post_execution)
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "/tmp/l3-original/l3_system/tests/test_requirements_repair.py", line 82, in test_invalid_preclip_state_blocks_post_execution
+    self.assertEqual(result['summary']['failure_reason'], 'invalid_post_execution_observation')
+AssertionError: None != 'invalid_post_execution_observation'
+
+----------------------------------------------------------------------
+Ran 5 tests in 0.037s
+
+FAILED (failures=5)
+[MonitoringAgent] TASK-8bc44ce3 | Level 0 | Pass | 所有已启用的规则检查通过（R-03 未启用）
+[MonitoringAgent] TASK-f748b304 | Level 0 | Pass | 所有已启用的规则检查通过（R-03 未启用）
+[MonitoringAgent] TASK-fc4d30d8 | Level 0 | Pass | 所有已启用的规则检查通过（R-03 未启用）
+[MonitoringAgent] TASK-feb654b5 | Level 0 | Pass | 所有已启用的规则检查通过（R-03 未启用）
+[MonitoringAgent] TASK-feb654b5 | Level 0 | Pass | 所有已启用的规则检查通过（R-03 未启用）
+[MonitoringAgent] TASK-fa5cf2a6 | Level 0 | Pass | 所有已启用的规则检查通过（R-03 未启用）
+[MonitoringAgent] TASK-fa5cf2a6 | Level 0 | Pass | 所有已启用的规则检查通过（R-03 未启用）
+[MonitoringAgent] TASK-fa5cf2a6 | Level 0 | Pass | 过程观测数据完整性检查通过（非工艺安全判定）
+[MonitoringAgent] TASK-6ded7337 | Level 0 | Pass | 所有已启用的规则检查通过（R-03 未启用）
+[MonitoringAgent] TASK-6ded7337 | Level 0 | Pass | 所有已启用的规则检查通过（R-03 未启用）
+[MonitoringAgent] - | Level 0 | Pass | 过程观测数据完整性检查通过（非工艺安全判定）
+[MonitoringAgent] atropine-midpoint-regression | Level 0 | Pass | 过程观测数据完整性检查通过（非工艺安全判定）
+[MonitoringAgent] PLAN-74c84d0a08884a9a807f6fa7652e9403 | Level 0 | Pass | 所有已启用的规则检查通过（R-03 未启用）
+[MonitoringAgent] PLAN-74c84d0a08884a9a807f6fa7652e9403 | Level 0 | Pass | 所有已启用的规则检查通过（R-03 未启用）
+[MonitoringAgent] PLAN-74c84d0a08884a9a807f6fa7652e9403 | Level 0 | Pass | 过程观测数据完整性检查通过（非工艺安全判定）
+[MonitoringAgent] PLAN-0d4cf175b56546e5a8cc25e03eab56be | Level 0 | Pass | 所有已启用的规则检查通过（R-03 未启用）
+[MonitoringAgent] PLAN-0d4cf175b56546e5a8cc25e03eab56be | Level 0 | Pass | 所有已启用的规则检查通过（R-03 未启用）
+[MonitoringAgent] PLAN-0d4cf175b56546e5a8cc25e03eab56be | Level 0 | Pass | 过程观测数据完整性检查通过（非工艺安全判定）
+[MonitoringAgent] TASK-f5d808b0 | Level 0 | Pass | 所有已启用的规则检查通过（R-03 未启用）
+[MonitoringAgent] TASK-f5d808b0 | Level 0 | Pass | 所有已启用的规则检查通过（R-03 未启用）
+[MonitoringAgent] TASK-f5d808b0 | Level 0 | Pass | 过程观测数据完整性检查通过（非工艺安全判定）

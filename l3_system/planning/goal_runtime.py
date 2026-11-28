@@ -238,7 +238,9 @@ def run_numeric_goal(system, goal, registry, *, environment, timeout_seconds=Non
                          if stage["task_type"] == "execute_approved_action")
         version = execution["state_version"]
         raw_observation = execution["observation"]
-        samples.append(sample(raw_observation, execution["step_count"], True))
+        # Goal truth is separate from the clipped observation supplied to a policy.
+        truth = execution.get("raw_preclip_observation", raw_observation)
+        samples.append(sample(truth, execution["step_count"], True))
 
     return {"summary": {**evaluation, "goal_id": goal["goal_id"], "environment": environment,
                         "step_count": adapter.step_count, "system_state": system.state,

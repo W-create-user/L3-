@@ -56,7 +56,10 @@ class ReplanningController:
         unexecuted = (result.get("executed") is False
                       and result.get("step_called") is False)
         if kind == FailureType.CANDIDATE_REJECTED:
-            retryable = unexecuted and self.action_regenerations.get(self._key(result), 0) < self.max_action_regenerations
+            safety = result.get('safety_decision')
+            # State/context and learned alarms are not repairable action proposals.
+            repairable = isinstance(safety, dict) and safety.get('rule_id') in {'R-01', 'R-02'}
+            retryable = repairable and unexecuted and self.action_regenerations.get(self._key(result), 0) < self.max_action_regenerations
             action = "regenerate" if retryable else "takeover"
         elif kind in {FailureType.NO_RESOURCE, FailureType.MESSAGE_TIMEOUT}:
             retryable = (unexecuted and result.get("release_confirmed") is True

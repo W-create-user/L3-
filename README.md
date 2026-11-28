@@ -1,5 +1,6 @@
 # 流程工业四智能体协同原型
 
+2026-11-28 按《项目修改后的版本》修复与逐项核验见 [本轮说明](docs/项目书对齐修复_20261128.md)。本地 mAb 已接入可选液位比例控制和默认模型液位围栏；目标判据使用裁剪前状态。科研指标、跨工序协同和外部成果仍按原要求保留，不能用软件测试代替结题验收。
 
 [仿真研究候选版安装、运行与 A01–A10 验收](docs/A_20261127_发布与验收.md)。完整复现命令覆盖本地运行、ZeroMQ Atropine、mAb 数值目标和 Flask 接管。
 按《项目修改后的版本.doc》的 SMPL、四角色、HTN/CNP 路线，完成决策 A、调度 C、执行 B、监管 D 的本地同步互联。根目录只有一个运行入口，代码集中于 `l3_system/`。
@@ -50,6 +51,6 @@ python -m experiments.check_docs
 
 详细接口与限制见 [运行说明](docs/四智能体运行说明.md)、[代码分析与清理说明](docs/代码分析与清理说明.md)、[当前中期状态](docs/项目中期报告.md)。本次实测证据见 [验证汇总](evidence/review/smpl/summary.json)。`requirements-lock.txt` 保存本次 Linux/Python 3.12 验证的完整依赖版本。
 
-当前互联使用单进程 Python 调用，验证环境为真实 AtropineEnv（39 维观测、4 维动作）。动作中点只用于接口基线。Word 中的 mAbEnv 主研究路线保留，相关 SMPL 源码完整保存在 `vendor/`，尚未完成 mAbEnv 适配、工艺优化、多模态模型、ROS/ZeroMQ 或工业 L3 人机接管验证。
+本地闭环支持真实 AtropineEnv 和 mAb 数值目标，ZeroMQ 提供 Atropine 四进程验收路径。多模态与 MADDPG 已有独立研究组件，不能据此宣称已接通全部主链或达到生产指标。Atropine 默认中点与 mAb 默认稳态动作属于参考基线；mAb 液位调节须显式选择 `--controller buffer-p`。当前仿真人机接管不等于工业现场验证。旧说明中的“mAb 只有源码、未实现 ZeroMQ”等文字仅适用于历史版本。
 
 GitHub Actions 配置见 [自动检查](.github/workflows/verify.yml)：检查 Python 3.11/3.12 契约测试、文档文件链接，并在 Python 3.12 下运行真实 SMPL 验收及配对对照，保存结果为运行附件。
