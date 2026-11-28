@@ -193,6 +193,7 @@ def run_control_cycle(*, goal, executor, monitor, executor_id=EXECUTOR_ID,
                     raise RuntimeError("No approved preflight review")
                 # Fresh synchronous review is bound to the original pending request.
                 final_review = checker(copy.deepcopy(request), executor.get_observation())
+                review = final_review
                 if goal_cycle is not None:
                     goal_cycle.require_dispatch()
                 dispatch_started = final_review["decision"] == "pass"
@@ -215,7 +216,12 @@ def run_control_cycle(*, goal, executor, monitor, executor_id=EXECUTOR_ID,
                         and executor.adapter.step_calls - before == 1):
                     raise RuntimeError("Expected exactly one successful environment step")
                 observed = executor.get_observation()
-                state_review = monitor.check_observation(observed, parent["task_id"])
+                # mAb returns clipped observations: audit the underlying evidence too.
+                truth = execution.get("raw_preclip_observation", observed)
+                if (metadata.get("observation_return") == "source_clipped_to_model_Box_not_a_safety_limit"
+                        and "raw_preclip_observation" not in execution):
+                    raise RuntimeError("mAb execution lacks pre-clip observation evidence")
+                state_review = monitor.check_observation(truth, parent["task_id"])
                 if state_review["approved"] is not True:
                     status, reason = "failed", "invalid_post_execution_observation"
                 elif not np.array_equal(execution.get("observation"), observed):
@@ -282,6 +288,7 @@ def run_control_cycle(*, goal, executor, monitor, executor_id=EXECUTOR_ID,
         "all_C_locks_released": not scheduler.active_agent_tasks,
         "controller_note": controller_note,
         "r03_enabled": getattr(getattr(monitor, "process_rules", None), "enabled", False),
+        "safety_decision": _plain(review) if failure == "safety_rejected" else None,
     }
     if goal_cycle is not None:
         summary.update(goal_id=goal_cycle.plan.goal_id, htn_method=goal_cycle.plan.method,
@@ -324,7 +331,8 @@ def execute_awarded_subtask(*, parent_task, c_task, assignment, scheduler,
 def run_live(*, goal="执行一次仿真控制任务", source_dir=None, seed=1101,
              max_steps=60, output_dir=None, cycles=1, scenario="normal",
              environment="AtropineEnvGym", goal_spec=None, goal_registry=None, timeout_seconds=None,
-             bid_provider=None):
+             bid_provider=None, controller="reference", process_rules=None,
+             allow_experimental_rules=False):
     if type(cycles) is not int or cycles < 1:
         raise ValueError("cycles must be a positive integer")
     if scenario not in {"normal", "reject", "inspect"}:
@@ -333,6 +341,9 @@ def run_live(*, goal="执行一次仿真控制任务", source_dir=None, seed=110
         raise ValueError("goal_spec and goal_registry must be supplied together")
     if goal_spec is not None and (scenario != "normal" or cycles != 1):
         raise ValueError("A numeric goal manages its own cycles and requires the normal scenario")
+    if controller not in {"reference", "buffer-p"} or (controller != "reference" and goal_spec is None):
+        raise ValueError("buffer-p requires an explicit numeric goal and registry")
+    from l3_system.integration import build_monitor, build_goal_policy
     from l3_system.planning.goal_runtime import open_environment
     out = Path(output_dir) if output_dir else Path("outputs") / (datetime.now().strftime("%Y%m%d_%H%M%S_") + uuid4().hex[:8])
     out.mkdir(parents=True, exist_ok=False)
@@ -340,8 +351,8 @@ def run_live(*, goal="执行一次仿真控制任务", source_dir=None, seed=110
     try:
         with open_environment(environment, source_dir=source_dir, max_steps=max_steps,
                               atropine_factory=EnvironmentAdapter) as adapter:
-            monitor = MonitoringAgent(action_space=adapter.action_space,
-                                      observation_space=adapter.observation_space)
+            monitor = build_monitor(adapter, rules_path=process_rules,
+                                    allow_experimental=allow_experimental_rules)
             executor = ExecutionAgent(adapter, log_path=out / "B_events.jsonl")
             executor.reset(seed=seed)
             from l3_system.runtime import MultiAgentSystem
@@ -351,9 +362,10 @@ def run_live(*, goal="执行一次仿真控制任务", source_dir=None, seed=110
             if goal_spec is not None:
                 from l3_system.planning.goal_runtime import run_numeric_goal
                 result = run_numeric_goal(system, goal_spec, goal_registry,
-                                          environment=environment, timeout_seconds=timeout_seconds)
+                                          environment=environment, timeout_seconds=timeout_seconds,
+                                          policy=build_goal_policy(adapter, goal_spec, goal_registry, controller))
                 result["summary"].update(seed=seed, adapter_max_steps=max_steps,
-                                         total_step_calls=adapter.step_calls)
+                                         total_step_calls=adapter.step_calls, controller=controller)
                 (out / "result.json").write_text(json.dumps(_plain(result), ensure_ascii=False, indent=2),
                                                  encoding="utf-8")
                 monitor.export_logs(out / "D_reviews.jsonl")
@@ -405,11 +417,15 @@ def main(argv=None):
     parser.add_argument("--goal-spec", type=Path)
     parser.add_argument("--goal-registry", type=Path)
     parser.add_argument("--goal-timeout", type=float, help="Wall-clock seconds for an explicitly configured numeric goal")
+    parser.add_argument("--controller", choices=["reference", "buffer-p"], default="reference")
+    parser.add_argument("--process-rules", type=Path, help="Explicit environment-bound R-03 simulation rules")
+    parser.add_argument("--allow-experimental-rules", action="store_true")
     args = parser.parse_args(argv)
     if args.transport == "zmq":
         if (args.environment != "AtropineEnvGym" or args.scenario != "normal"
                 or args.cycles != 1 or args.max_steps != 60 or args.source_dir
                 or args.goal_spec or args.goal_registry or args.goal_timeout is not None
+                or args.controller != "reference" or args.process_rules or args.allow_experimental_rules
                 or args.offline_preview or not args.output_dir):
             parser.error("ZeroMQ requires an output directory and supports the standard Atropine exercise only")
         from deliverables.C10.live import run as run_zmq
@@ -426,7 +442,9 @@ def main(argv=None):
                       environment=args.environment,
                       goal_spec=json.loads(args.goal_spec.read_text(encoding="utf-8")) if args.goal_spec else None,
                       goal_registry=json.loads(args.goal_registry.read_text(encoding="utf-8")) if args.goal_registry else None,
-                      timeout_seconds=args.goal_timeout)
+                      timeout_seconds=args.goal_timeout, controller=args.controller,
+                      process_rules=args.process_rules,
+                      allow_experimental_rules=args.allow_experimental_rules)
     summary = result["summary"]
     print(json.dumps(summary, ensure_ascii=False, indent=2))
     if args.goal_spec:
