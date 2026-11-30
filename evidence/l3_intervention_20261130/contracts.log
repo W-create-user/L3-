@@ -1,0 +1,185 @@
+...........................................................................[MonitoringAgent] - | Level 0 | Pass | 过程观测数据完整性检查通过（非工艺安全判定）
+[MonitoringAgent] 5ef1807e-3d62-4c74-9a93-e7d17dc6eb49 | Level 0 | Pass | 过程观测数据完整性检查通过（非工艺安全判定）
+[MonitoringAgent] PLAN-c46def3a5cf64e328dd13a7e4daf5c93 | Level 0 | Pass | 所有已启用的规则检查通过（R-03 未启用）
+[MonitoringAgent] PLAN-c46def3a5cf64e328dd13a7e4daf5c93 | Level 0 | Pass | 所有已启用的规则检查通过（R-03 未启用）
+[MonitoringAgent] PLAN-c46def3a5cf64e328dd13a7e4daf5c93 | Level 0 | Pass | 过程观测数据完整性检查通过（非工艺安全判定）
+[MonitoringAgent] PLAN-1b52b295496449388c744b88a228837b | Level 0 | Pass | 所有已启用的规则检查通过（R-03 未启用）
+[MonitoringAgent] PLAN-1b52b295496449388c744b88a228837b | Level 0 | Pass | 所有已启用的规则检查通过（R-03 未启用）
+[MonitoringAgent] PLAN-1b52b295496449388c744b88a228837b | Level 0 | Pass | 过程观测数据完整性检查通过（非工艺安全判定）
+[MonitoringAgent] TASK-1b599f6f | Level 0 | Pass | 所有已启用的规则检查通过（R-03 未启用）
+[MonitoringAgent] TASK-1b599f6f | Level 0 | Pass | 所有已启用的规则检查通过（R-03 未启用）
+[MonitoringAgent] TASK-1b599f6f | Level 0 | Pass | 过程观测数据完整性检查通过（非工艺安全判定）
+[MonitoringAgent] - | Level 0 | Pass | 过程观测数据完整性检查通过（非工艺安全判定）
+[MonitoringAgent] - | Level 3 | Reject | 过程观测维度错误或包含非有限数值
+[MonitoringAgent] TASK-453e247a | Level 0 | Pass | 所有已启用的规则检查通过（R-03 未启用）
+[MonitoringAgent] TASK-453e247a | Level 0 | Pass | 所有已启用的规则检查通过（R-03 未启用）
+[MonitoringAgent] TASK-4325a893 | Level 0 | Pass | 所有已启用的规则检查通过（R-03 未启用）
+[MonitoringAgent] atropine-midpoint-regression | Level 0 | Pass | 过程观测数据完整性检查通过（非工艺安全判定）
+[MonitoringAgent] PLAN-6af3aaae3d04422f8895d193da9560fb | Level 0 | Pass | 所有已启用的规则检查通过（R-03 未启用）
+[MonitoringAgent] PLAN-6af3aaae3d04422f8895d193da9560fb | Level 0 | Pass | 所有已启用的规则检查通过（R-03 未启用）
+[MonitoringAgent] PLAN-6af3aaae3d04422f8895d193da9560fb | Level 0 | Pass | 过程观测数据完整性检查通过（非工艺安全判定）
+[MonitoringAgent] PLAN-998a9d28ef344b24bc423317bfd7be55 | Level 0 | Pass | 所有已启用的规则检查通过（R-03 未启用）
+[MonitoringAgent] PLAN-998a9d28ef344b24bc423317bfd7be55 | Level 0 | Pass | 所有已启用的规则检查通过（R-03 未启用）
+[MonitoringAgent] PLAN-998a9d28ef344b24bc423317bfd7be55 | Level 0 | Pass | 过程观测数据完整性检查通过（非工艺安全判定）
+[MonitoringAgent] atropine-midpoint-regression | Level 0 | Pass | 过程观测数据完整性检查通过（非工艺安全判定）
+[MonitoringAgent] PLAN-c1bad04b9fa94f17a89cebd2e96d1a84 | Level 0 | Pass | 所有已启用的规则检查通过（R-03 未启用）
+[MonitoringAgent] PLAN-c1bad04b9fa94f17a89cebd2e96d1a84 | Level 0 | Pass | 所有已启用的规则检查通过（R-03 未启用）
+[MonitoringAgent] atropine-midpoint-regression | Level 0 | Pass | 过程观测数据完整性检查通过（非工艺安全判定）
+[MonitoringAgent] atropine-midpoint-regression | Level 0 | Pass | 过程观测数据完整性检查通过（非工艺安全判定）
+[MonitoringAgent] PLAN-2363c61a871d49ea989e069092eace48 | Level 0 | Pass | 所有已启用的规则检查通过（R-03 未启用）
+[MonitoringAgent] PLAN-2363c61a871d49ea989e069092eace48 | Level 0 | Pass | 所有已启用的规则检查通过（R-03 未启用）
+[MonitoringAgent] PLAN-2363c61a871d49ea989e069092eace48 | Level 0 | Pass | 过程观测数据完整性检查通过（非工艺安全判定）
+[MonitoringAgent] PLAN-64d914be6afb467b8ac579c584422b72 | Level 0 | Pass | 所有已启用的规则检查通过（R-03 未启用）
+[MonitoringAgent] PLAN-64d914be6afb467b8ac579c584422b72 | Level 0 | Pass | 所有已启用的规则检查通过（R-03 未启用）
+[MonitoringAgent] PLAN-64d914be6afb467b8ac579c584422b72 | Level 0 | Pass | 过程观测数据完整性检查通过（非工艺安全判定）
+[MonitoringAgent] atropine-midpoint-regression | Level 0 | Pass | 过程观测数据完整性检查通过（非工艺安全判定）
+[MonitoringAgent] atropine-midpoint-regression | Level 0 | Pass | 过程观测数据完整性检查通过（非工艺安全判定）
+[MonitoringAgent] PLAN-e4b5bdaef90b4b1bab07e4543ff6c3de | Level 0 | Pass | 所有已启用的规则检查通过（R-03 未启用）
+[MonitoringAgent] PLAN-e4b5bdaef90b4b1bab07e4543ff6c3de | Level 0 | Pass | 所有已启用的规则检查通过（R-03 未启用）
+[MonitoringAgent] PLAN-e4b5bdaef90b4b1bab07e4543ff6c3de | Level 0 | Pass | 过程观测数据完整性检查通过（非工艺安全判定）
+[MonitoringAgent] PLAN-916a7159d63f45b08eefcc671a280271 | Level 0 | Pass | 所有已启用的规则检查通过（R-03 未启用）
+[MonitoringAgent] PLAN-916a7159d63f45b08eefcc671a280271 | Level 0 | Pass | 所有已启用的规则检查通过（R-03 未启用）
+[MonitoringAgent] PLAN-916a7159d63f45b08eefcc671a280271 | Level 0 | Pass | 过程观测数据完整性检查通过（非工艺安全判定）
+[MonitoringAgent] atropine-midpoint-regression | Level 0 | Pass | 过程观测数据完整性检查通过（非工艺安全判定）
+[MonitoringAgent] atropine-midpoint-regression | Level 0 | Pass | 过程观测数据完整性检查通过（非工艺安全判定）
+[MonitoringAgent] PLAN-4794e497ac2e4806b5da3f03d67299c4 | Level 0 | Pass | 所有已启用的规则检查通过（R-03 未启用）
+[MonitoringAgent] PLAN-4794e497ac2e4806b5da3f03d67299c4 | Level 0 | Pass | 所有已启用的规则检查通过（R-03 未启用）
+[MonitoringAgent] TASK-56dc1536 | Level 0 | Pass | 所有已启用的规则检查通过（R-03 未启用）
+[MonitoringAgent] TASK-56dc1536 | Level 0 | Pass | 所有已启用的规则检查通过（R-03 未启用）
+[MonitoringAgent] TASK-56dc1536 | Level 0 | Pass | 过程观测数据完整性检查通过（非工艺安全判定）
+[MonitoringAgent] - | Level 0 | Pass | 过程观测数据完整性检查通过（非工艺安全判定）
+[MonitoringAgent] TASK-32beb682 | Level 0 | Pass | 所有已启用的规则检查通过（R-03 未启用）
+[MonitoringAgent] TASK-32beb682 | Level 0 | Pass | 所有已启用的规则检查通过（R-03 未启用）
+[MonitoringAgent] TASK-32beb682 | Level 0 | Pass | 过程观测数据完整性检查通过（非工艺安全判定）
+[MonitoringAgent] TASK-e9c88e86 | Level 0 | Pass | 所有已启用的规则检查通过（R-03 未启用）
+[MonitoringAgent] TASK-e9c88e86 | Level 0 | Pass | 所有已启用的规则检查通过（R-03 未启用）
+[MonitoringAgent] TASK-e9c88e86 | Level 0 | Pass | 过程观测数据完整性检查通过（非工艺安全判定）
+[MonitoringAgent] TASK-3ab98d79 | Level 0 | Pass | 所有已启用的规则检查通过（R-03 未启用）
+[MonitoringAgent] TASK-3ab98d79 | Level 0 | Pass | 所有已启用的规则检查通过（R-03 未启用）
+[MonitoringAgent] TASK-3ab98d79 | Level 0 | Pass | 过程观测数据完整性检查通过（非工艺安全判定）
+[MonitoringAgent] TASK-4ff4cffe | Level 0 | Pass | 所有已启用的规则检查通过（R-03 未启用）
+[MonitoringAgent] TASK-4ff4cffe | Level 0 | Pass | 所有已启用的规则检查通过（R-03 未启用）
+[MonitoringAgent] TASK-4ff4cffe | Level 0 | Pass | 过程观测数据完整性检查通过（非工艺安全判定）
+[MonitoringAgent] TASK-b30eedf3 | Level 0 | Pass | 所有已启用的规则检查通过（R-03 未启用）
+[MonitoringAgent] TASK-b30eedf3 | Level 0 | Pass | 所有已启用的规则检查通过（R-03 未启用）
+[MonitoringAgent] TASK-b30eedf3 | Level 0 | Pass | 过程观测数据完整性检查通过（非工艺安全判定）
+[MonitoringAgent] TASK-4632ef04 | Level 0 | Pass | 所有已启用的规则检查通过（R-03 未启用）
+[MonitoringAgent] TASK-4632ef04 | Level 0 | Pass | 所有已启用的规则检查通过（R-03 未启用）................................................................................................................................................................
+[MonitoringAgent] TASK-3c46a524 | Level 0 | Pass | 所有已启用的规则检查通过（R-03 未启用）
+[MonitoringAgent] TASK-3c46a524 | Level 0 | Pass | 所有已启用的规则检查通过（R-03 未启用）
+[MonitoringAgent] TASK-3d82f4a8 | Level 0 | Pass | 所有已启用的规则检查通过（R-03 未启用）
+[MonitoringAgent] joint:cycle | Level 3 | Reject | R-02: 动作超出允许范围：动作[0]=2，允许范围=[-1, 1]
+[MonitoringAgent] joint:cycle | Level 0 | Pass | 所有已启用的规则检查通过（R-03 未启用）
+[MonitoringAgent] joint:cycle | Level 0 | Pass | 所有已启用的规则检查通过（R-03 未启用）
+[MonitoringAgent] joint:cycle | Level 0 | Pass | 所有已启用的规则检查通过（R-03 未启用）
+[MonitoringAgent] joint:research-ad02fefd-6821-4123-9b7f-8996ee586b0b | Level 0 | Pass | 所有已启用的规则检查通过（R-03 未启用）
+[MonitoringAgent] joint:cycle | Level 0 | Pass | 所有已启用的规则检查通过（R-03 未启用）
+[WARNING] 演示模式：4维 [-1,1] 不是 AtropineEnv 真实边界
+[MonitoringAgent] TASK-7880b86b | Level 0 | Pass | 所有已启用的规则检查通过（R-03 未启用）
+[MonitoringAgent] TASK-7880b86b | Level 0 | Pass | 所有已启用的规则检查通过（R-03 未启用）
+[MonitoringAgent] TASK-7880b86b | Level 0 | Pass | 过程观测数据完整性检查通过（非工艺安全判定）
+[MonitoringAgent] TASK-5af47513 | Level 3 | Reject | R-02: 动作超出允许范围：动作[0]=2，允许范围=[-1, 1]; 动作[1]=2，允许范围=[-1, 1]; 动作[2]=2，允许范围=[-1, 1]; 动作[3]=2，允许范围=[-1, 1]
+[MonitoringAgent] atropine-midpoint-regression | Level 0 | Pass | 过程观测数据完整性检查通过（非工艺安全判定）
+[MonitoringAgent] PLAN-d71305f00b644f7cafffbb10ee3bf2d3 | Level 0 | Pass | 所有已启用的规则检查通过（R-03 未启用）
+[MonitoringAgent] PLAN-d71305f00b644f7cafffbb10ee3bf2d3 | Level 0 | Pass | 所有已启用的规则检查通过（R-03 未启用）
+[MonitoringAgent] PLAN-d71305f00b644f7cafffbb10ee3bf2d3 | Level 0 | Pass | 过程观测数据完整性检查通过（非工艺安全判定）
+[MonitoringAgent] atropine-midpoint-regression | Level 0 | Pass | 过程观测数据完整性检查通过（非工艺安全判定）
+[MonitoringAgent] PLAN-6410fbb912464a14ac516285f1f0b6e3 | Level 0 | Pass | 所有已启用的规则检查通过（R-03 未启用）
+[MonitoringAgent] PLAN-6410fbb912464a14ac516285f1f0b6e3 | Level 0 | Pass | 所有已启用的规则检查通过（R-03 未启用）
+[MonitoringAgent] atropine-midpoint-regression | Level 0 | Pass | 过程观测数据完整性检查通过（非工艺安全判定）
+[MonitoringAgent] T | Level 0 | Pass | 所有已启用的规则检查通过（R-03 未启用）
+[MonitoringAgent] T | Level 3 | Reject | R-02: 动作超出允许范围：动作[0]=2，允许范围=[-1, 1]; 动作[1]=2，允许范围=[-1, 1]; 动作[2]=2，允许范围=[-1, 1]; 动作[3]=2，允许范围=[-1, 1]
+[MonitoringAgent] T | Level 3 | Reject | Process fence violated: freshness
+[MonitoringAgent] TASK-5967d8ff | Level 0 | Pass | 所有已启用的规则检查通过（含配置的 R-03 仿真围栏）
+[MonitoringAgent] TASK-5967d8ff | Level 3 | Reject | Process fence violated: freshness
+[MonitoringAgent] TASK-73474a4e | Level 0 | Pass | 所有已启用的规则检查通过（含配置的 R-03 仿真围栏）
+[MonitoringAgent] TASK-73474a4e | Level 0 | Pass | 所有已启用的规则检查通过（含配置的 R-03 仿真围栏）
+[MonitoringAgent] TASK-73474a4e | Level 0 | Pass | 观测完整性与已配置状态围栏检查通过
+[MonitoringAgent] TASK-6c68ca3e | Level 3 | Reject | Process fence violated: range
+[MonitoringAgent] T | Level 3 | Reject | Process review failed: RuntimeError
+[MonitoringAgent] TASK-6fb9b3cf | Level 3 | Reject | Process fence violated: freshness
+[MonitoringAgent] - | Level 3 | Reject | Process fence violated: freshness
+[MonitoringAgent] - | Level 0 | Pass | 观测完整性与已配置状态围栏检查通过
+[MonitoringAgent] TASK-4a833cd9 | Level 0 | Pass | 所有已启用的规则检查通过（含配置的 R-03 仿真围栏）
+[MonitoringAgent] TASK-4a833cd9 | Level 0 | Pass | 所有已启用的规则检查通过（含配置的 R-03 仿真围栏）
+[MonitoringAgent] TASK-4a833cd9 | Level 0 | Pass | 观测完整性与已配置状态围栏检查通过
+[MonitoringAgent] T | Level 0 | Pass | 所有已启用的规则检查通过（含配置的 R-03 仿真围栏）
+[MonitoringAgent] T | Level 3 | Reject | Missing or mismatched process environment context
+[MonitoringAgent] T | Level 3 | Reject | Process fence violated: freshness
+[MonitoringAgent] T | Level 3 | Reject | Process fence violated: freshness
+[MonitoringAgent] atropine-midpoint-regression | Level 0 | Pass | 过程观测数据完整性检查通过（非工艺安全判定）
+[MonitoringAgent] PLAN-40d186f3efda4bdea037ceeee7cc63b5 | Level 0 | Pass | 所有已启用的规则检查通过（R-03 未启用）
+[MonitoringAgent] PLAN-40d186f3efda4bdea037ceeee7cc63b5 | Level 0 | Pass | 所有已启用的规则检查通过（R-03 未启用）
+[MonitoringAgent] PLAN-40d186f3efda4bdea037ceeee7cc63b5 | Level 0 | Pass | 过程观测数据完整性检查通过（非工艺安全判定）
+[MonitoringAgent] PLAN-5a0042ede2fa45ae92240c454464f4cb | Level 0 | Pass | 所有已启用的规则检查通过（R-03 未启用）
+[MonitoringAgent] PLAN-5a0042ede2fa45ae92240c454464f4cb | Level 0 | Pass | 所有已启用的规则检查通过（R-03 未启用）
+[MonitoringAgent] PLAN-5a0042ede2fa45ae92240c454464f4cb | Level 0 | Pass | 过程观测数据完整性检查通过（非工艺安全判定）
+[MonitoringAgent] PLAN-a414c44a0797479f9bb561aca9dc4f74 | Level 0 | Pass | 所有已启用的规则检查通过（R-03 未启用）
+[MonitoringAgent] PLAN-a414c44a0797479f9bb561aca9dc4f74 | Level 0 | Pass | 所有已启用的规则检查通过（R-03 未启用）
+[MonitoringAgent] PLAN-a414c44a0797479f9bb561aca9dc4f74 | Level 0 | Pass | 过程观测数据完整性检查通过（非工艺安全判定）
+[MonitoringAgent] PLAN-c53e189b2d8b434cab4c2a9fbcb8ab76 | Level 0 | Pass | 所有已启用的规则检查通过（R-03 未启用）
+[MonitoringAgent] PLAN-c53e189b2d8b434cab4c2a9fbcb8ab76 | Level 0 | Pass | 所有已启用的规则检查通过（R-03 未启用）
+[MonitoringAgent] PLAN-c53e189b2d8b434cab4c2a9fbcb8ab76 | Level 0 | Pass | 过程观测数据完整性检查通过（非工艺安全判定）
+[MonitoringAgent] PLAN-d852df8ff9534cc7ae94bd027501b3a4 | Level 0 | Pass | 所有已启用的规则检查通过（R-03 未启用）
+[MonitoringAgent] PLAN-d852df8ff9534cc7ae94bd027501b3a4 | Level 0 | Pass | 所有已启用的规则检查通过（R-03 未启用）
+[MonitoringAgent] PLAN-d852df8ff9534cc7ae94bd027501b3a4 | Level 0 | Pass | 过程观测数据完整性检查通过（非工艺安全判定）
+[MonitoringAgent] - | Level 3 | Reject | Process fence violated: relative_upper
+[MonitoringAgent] TASK-f7e66c70 | Level 0 | Pass | 所有已启用的规则检查通过（R-03 未启用）
+[MonitoringAgent] TASK-f7e66c70 | Level 0 | Pass | 所有已启用的规则检查通过（R-03 未启用）
+[MonitoringAgent] TASK-1c965233 | Level 0 | Pass | 所有已启用的规则检查通过（R-03 未启用）
+[MonitoringAgent] TASK-1c965233 | Level 0 | Pass | 所有已启用的规则检查通过（R-03 未启用）
+[MonitoringAgent] TASK-1c965233 | Level 3 | Reject | 过程观测维度错误或包含非有限数值
+[MonitoringAgent] - | Level 0 | Pass | 观测完整性与已配置状态围栏检查通过
+[MonitoringAgent] - | Level 3 | Reject | Process fence violated: range
+[MonitoringAgent] TASK-164ce606 | Level 0 | Pass | 所有已启用的规则检查通过（R-03 未启用）
+[MonitoringAgent] TASK-ed5dd607 | Level 0 | Pass | 所有已启用的规则检查通过（R-03 未启用）
+[MonitoringAgent] TASK-ed5dd607 | Level 0 | Pass | 所有已启用的规则检查通过（R-03 未启用）
+[MonitoringAgent] TASK-8eca4937 | Level 0 | Pass | 所有已启用的规则检查通过（R-03 未启用）
+[MonitoringAgent] TASK-8eca4937 | Level 0 | Pass | 所有已启用的规则检查通过（R-03 未启用）.......................
+----------------------------------------------------------------------
+Ran 258 tests in 0.422s
+
+OK
+
+[MonitoringAgent] TASK-8eca4937 | Level 0 | Pass | 过程观测数据完整性检查通过（非工艺安全判定）
+[MonitoringAgent] atropine-midpoint-regression | Level 0 | Pass | 过程观测数据完整性检查通过（非工艺安全判定）
+[MonitoringAgent] PLAN-fe4198ad8b6d4f3fb0f01d5e6f95f423 | Level 0 | Pass | 所有已启用的规则检查通过（R-03 未启用）
+[MonitoringAgent] PLAN-fe4198ad8b6d4f3fb0f01d5e6f95f423 | Level 0 | Pass | 所有已启用的规则检查通过（R-03 未启用）
+[MonitoringAgent] PLAN-fe4198ad8b6d4f3fb0f01d5e6f95f423 | Level 0 | Pass | 过程观测数据完整性检查通过（非工艺安全判定）
+[MonitoringAgent] atropine-midpoint-regression | Level 0 | Pass | 过程观测数据完整性检查通过（非工艺安全判定）
+[MonitoringAgent] PLAN-5d7c5dda7fc1470ab0bb7ac55783ce08 | Level 0 | Pass | 所有已启用的规则检查通过（R-03 未启用）
+[MonitoringAgent] PLAN-5d7c5dda7fc1470ab0bb7ac55783ce08 | Level 0 | Pass | 所有已启用的规则检查通过（R-03 未启用）
+[MonitoringAgent] PLAN-5d7c5dda7fc1470ab0bb7ac55783ce08 | Level 0 | Pass | 过程观测数据完整性检查通过（非工艺安全判定）
+[MonitoringAgent] PLAN-04b659ae64764fee843437979b1df70f | Level 0 | Pass | 所有已启用的规则检查通过（R-03 未启用）
+[MonitoringAgent] PLAN-04b659ae64764fee843437979b1df70f | Level 0 | Pass | 所有已启用的规则检查通过（R-03 未启用）
+[MonitoringAgent] PLAN-04b659ae64764fee843437979b1df70f | Level 0 | Pass | 过程观测数据完整性检查通过（非工艺安全判定）
+[MonitoringAgent] atropine-midpoint-regression | Level 0 | Pass | 过程观测数据完整性检查通过（非工艺安全判定）
+[MonitoringAgent] TASK-a0f5724f | Level 3 | Reject | R-02: 动作超出允许范围：动作[0]=2，允许范围=[-1, 1]; 动作[1]=2，允许范围=[-1, 1]; 动作[2]=2，允许范围=[-1, 1]; 动作[3]=2，允许范围=[-1, 1]
+[MonitoringAgent] TASK-d654caa8 | Level 0 | Pass | 所有已启用的规则检查通过（R-03 未启用）
+[MonitoringAgent] TASK-d654caa8 | Level 0 | Pass | 所有已启用的规则检查通过（R-03 未启用）
+[MonitoringAgent] TASK-d654caa8 | Level 0 | Pass | 过程观测数据完整性检查通过（非工艺安全判定）
+[MonitoringAgent] TASK-153334bf | Level 3 | Reject | R-02: 动作超出允许范围：动作[0]=2，允许范围=[-1, 1]; 动作[1]=2，允许范围=[-1, 1]; 动作[2]=2，允许范围=[-1, 1]; 动作[3]=2，允许范围=[-1, 1]
+[MonitoringAgent] - | Level 3 | Reject | 过程观测维度错误或包含非有限数值
+[MonitoringAgent] T | Level 3 | Reject | 过程观测维度错误或包含非有限数值
+[MonitoringAgent] TASK-62d462fe | Level 0 | Pass | 所有已启用的规则检查通过（R-03 未启用）
+[MonitoringAgent] TASK-62d462fe | Level 0 | Pass | 所有已启用的规则检查通过（R-03 未启用）
+[MonitoringAgent] TASK-62d462fe | Level 3 | Reject | 过程观测维度错误或包含非有限数值
+[MonitoringAgent] TASK-6a03c35a | Level 3 | Reject | R-02: 动作超出允许范围：动作[0]=2，允许范围=[-1, 1]; 动作[1]=2，允许范围=[-1, 1]; 动作[2]=2，允许范围=[-1, 1]; 动作[3]=2，允许范围=[-1, 1]
+[MonitoringAgent] - | Level 0 | Pass | 过程观测数据完整性检查通过（非工艺安全判定）
+[MonitoringAgent] TASK-983e7a0e | Level 0 | Pass | 所有已启用的规则检查通过（R-03 未启用）
+[MonitoringAgent] TASK-983e7a0e | Level 0 | Pass | 所有已启用的规则检查通过（R-03 未启用）
+[MonitoringAgent] TASK-983e7a0e | Level 0 | Pass | 过程观测数据完整性检查通过（非工艺安全判定）
+[MonitoringAgent] TASK-96149249 | Level 3 | Reject | R-02: 动作超出允许范围：动作[0]=2，允许范围=[-1, 1]; 动作[1]=2，允许范围=[-1, 1]; 动作[2]=2，允许范围=[-1, 1]; 动作[3]=2，允许范围=[-1, 1]
+[MonitoringAgent] TASK-209221b6 | Level 3 | Reject | R-02: 动作超出允许范围：动作[0]=2，允许范围=[-1, 1]; 动作[1]=2，允许范围=[-1, 1]; 动作[2]=2，允许范围=[-1, 1]; 动作[3]=2，允许范围=[-1, 1]
+[MonitoringAgent] TASK-5b46eec3 | Level 3 | Reject | R-02: 动作超出允许范围：动作[0]=2，允许范围=[-1, 1]; 动作[1]=2，允许范围=[-1, 1]; 动作[2]=2，允许范围=[-1, 1]; 动作[3]=2，允许范围=[-1, 1]
+[MonitoringAgent] TASK-c8c0c8fb | Level 0 | Pass | 所有已启用的规则检查通过（R-03 未启用）
+[MonitoringAgent] TASK-c8c0c8fb | Level 0 | Pass | 所有已启用的规则检查通过（R-03 未启用）
+[MonitoringAgent] TASK-c79d6965 | Level 0 | Pass | 所有已启用的规则检查通过（R-03 未启用）
+[MonitoringAgent] TASK-c79d6965 | Level 0 | Pass | 所有已启用的规则检查通过（R-03 未启用）
+[MonitoringAgent] TASK-c79d6965 | Level 0 | Pass | 过程观测数据完整性检查通过（非工艺安全判定）
+[MonitoringAgent] TASK-bc8f51ad | Level 0 | Pass | 所有已启用的规则检查通过（R-03 未启用）
+[MonitoringAgent] TASK-bc8f51ad | Level 0 | Pass | 所有已启用的规则检查通过（R-03 未启用）
+[MonitoringAgent] TASK-bc8f51ad | Level 0 | Pass | 过程观测数据完整性检查通过（非工艺安全判定）
+[MonitoringAgent] TASK-f9e76854 | Level 0 | Pass | 所有已启用的规则检查通过（R-03 未启用）
+[MonitoringAgent] TASK-f9e76854 | Level 0 | Pass | 所有已启用的规则检查通过（R-03 未启用）
+[MonitoringAgent] - | Level 0 | Pass | 过程观测数据完整性检查通过（非工艺安全判定）

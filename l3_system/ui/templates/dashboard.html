@@ -16,6 +16,7 @@ pre { white-space: pre-wrap; overflow-wrap: anywhere; }
 <h1>L3 仿真控制台</h1>
 <section>
 <h2>运行状态</h2>
+{% if worker_error %}<p role="alert">运行中断：{{ worker_error }}。请检查审计记录后确认接管。</p>{% endif %}
 <p>{{ environment }} · {{ state }} · 第 {{ step }} 步</p>
 <p>控制策略：{{ '缓冲罐液位比例控制' if controller == 'buffer-p' else '接口参考动作' }} · 过程围栏：{{ '已启用' if r03_enabled else '未启用' }}</p>
 <p>当前为过程仿真。模型范围检查不代表实际工厂安全认证，目标达成不代表药品质量验收。</p>

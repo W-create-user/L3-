@@ -108,13 +108,14 @@ class OperatorSession:
             self.last_goal_result = None
         self.updated_at = datetime.now(timezone.utc).isoformat()
 
-    def cycle(self):
+    def cycle(self, *, stop_requested=None):
         if self.goal is None:
             result = self.system.run_cycle()
         else:
             from l3_system.integration import build_goal_policy
             result = run_numeric_goal(self.system, self.goal, self.registry,
                                       environment=self.environment, timeout_seconds=60,
+                                      stop_requested=stop_requested,
                                       policy=build_goal_policy(self.adapter, self.goal, self.registry, self.controller))
             result['summary']['controller'] = self.controller
             self.last_goal_result = result

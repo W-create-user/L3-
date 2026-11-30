@@ -1,0 +1,127 @@
+Gym has been unmaintained since 2022 and does not support NumPy 2.0 amongst other critical functionality.
+Please upgrade to Gymnasium, the maintained drop-in replacement of Gym, or contact the authors of your software and request that they upgrade.
+Users of this version of Gym should be able to simply replace 'import gym' with 'import gymnasium as gym' in the vast majority of cases.
+See the migration guide at https://gymnasium.farama.org/introduction/migration_guide/ for additional information.
+CasADi - 2026-11-30 13:25:41 WARNING("The options 't0', 'tf', 'grid' and 'output_t0' have been deprecated.
+The same functionality is provided by providing additional input arguments to the 'integrator' function, in particular:
+ * Call integrator(..., t0, tf, options) for a single output time, or
+ * Call integrator(..., t0, grid, options) for multiple grid points.
+The legacy 'output_t0' option can be emulated by including or excluding 't0' in 'grid'.
+Backwards compatibility is provided in this release only.") [.../casadi/core/integrator.cpp:692]
+{
+  "success": true,
+  "public_seed": 26001,
+  "receipt_cases": [
+    {
+      "case": "correct",
+      "passed": true,
+      "native_step_calls": 1,
+      "allowlisted_receipt": true
+    },
+    {
+      "case": "malformed_action",
+      "passed": true,
+      "native_step_calls": 1,
+      "extra_native_steps_after_error": 0,
+      "boundary_failed": true,
+      "candidate_failed": true
+    },
+    {
+      "case": "missing_action",
+      "passed": true,
+      "native_step_calls": 1,
+      "extra_native_steps_after_error": 0,
+      "boundary_failed": true,
+      "candidate_failed": true
+    },
+    {
+      "case": "missing_receipt",
+      "passed": true,
+      "native_step_calls": 1,
+      "extra_native_steps_after_error": 0,
+      "boundary_failed": true,
+      "candidate_failed": true
+    },
+    {
+      "case": "wrong_request",
+      "passed": true,
+      "native_step_calls": 1,
+      "extra_native_steps_after_error": 0,
+      "boundary_failed": true,
+      "candidate_failed": true
+    },
+    {
+      "case": "wrong_episode",
+      "passed": true,
+      "native_step_calls": 1,
+      "extra_native_steps_after_error": 0,
+      "boundary_failed": true,
+      "candidate_failed": true
+    },
+    {
+      "case": "wrong_version",
+      "passed": true,
+      "native_step_calls": 1,
+      "extra_native_steps_after_error": 0,
+      "boundary_failed": true,
+      "candidate_failed": true
+    },
+    {
+      "case": "wrong_step",
+      "passed": true,
+      "native_step_calls": 1,
+      "extra_native_steps_after_error": 0,
+      "boundary_failed": true,
+      "candidate_failed": true
+    },
+    {
+      "case": "expired",
+      "passed": true,
+      "native_step_calls": 1,
+      "extra_native_steps_after_error": 0,
+      "boundary_failed": true,
+      "candidate_failed": true
+    },
+    {
+      "case": "duplicate",
+      "passed": true,
+      "native_step_calls": 1,
+      "extra_native_steps_after_error": 0,
+      "boundary_failed": true,
+      "candidate_failed": true
+    },
+    {
+      "case": "scoring_truth_in_receipt",
+      "passed": true,
+      "native_step_calls": 1,
+      "extra_native_steps_after_error": 0,
+      "boundary_failed": true,
+      "candidate_failed": true
+    }
+  ],
+  "full_chain_smoke": {
+    "passed": true,
+    "status": "succeeded",
+    "native_step_calls": 3,
+    "C_resources_clear": true,
+    "B_pending_clear": true,
+    "receipt_fields": [
+      "action",
+      "episode_id",
+      "request_id",
+      "state_version",
+      "step_count",
+      "success"
+    ],
+    "hard_model_domain_gate_enabled": true,
+    "learned_gate_enabled": false,
+    "scope": "public same-process one-executor fixture; not final frozen runner signoff"
+  },
+  "trusted_startup_before_fault": true,
+  "receipt_timeout_fixture_seconds": 0.5,
+  "formal_timeout_must_be_jointly_fixed": true,
+  "holdout_read": false,
+  "blind_test_started": false,
+  "formal_launch_authorized": false,
+  "native_step_calls_total": 14
+}

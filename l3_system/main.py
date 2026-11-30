@@ -81,7 +81,7 @@ def run_control_cycle(*, goal, executor, monitor, executor_id=EXECUTOR_ID,
         raise RuntimeError("Formal run requires D initialized with the live action_space")
     if executor_id != EXECUTOR_ID:
         raise ValueError(f"Configured executor identity must be {EXECUTOR_ID!r}")
-    from l3_system.planning.goal_runtime import GoalDeadlineExceeded
+    from l3_system.planning.goal_runtime import GoalDeadlineExceeded, GoalInterrupted
 
     decision = decision if decision is not None else DecisionAgent()
     parent = (goal_cycle.parent_task() if goal_cycle is not None
@@ -236,6 +236,8 @@ def run_control_cycle(*, goal, executor, monitor, executor_id=EXECUTOR_ID,
             status = "failed"
             if dispatch_started:
                 reason = "execution_result_unknown"
+            elif isinstance(exc, GoalInterrupted):
+                reason = "operator_requested_pause"
             elif isinstance(exc, GoalDeadlineExceeded):
                 reason = "goal_deadline_exceeded"
             elif collecting_bids and isinstance(exc, TimeoutError):

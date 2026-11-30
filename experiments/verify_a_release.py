@@ -36,6 +36,7 @@ def cases(output, profile):
     )
     yield "mab-receipts", ("-m", "experiments.verify_b_freeze_receipts", "--output", str(output / "mab-receipts"))
     yield "mab-target-revision", ("-m", "experiments.verify_requirements_repair", "--output", str(output / "mab-target-revision"))
+    yield "mab-operator-interruption", ("-m", "experiments.verify_operator_interruption", "--output", str(output / "mab-operator-interruption"))
 
 
 def run(output, profile):
