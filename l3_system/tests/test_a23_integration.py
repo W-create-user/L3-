@@ -41,7 +41,7 @@ class LocalFaultMatrix(unittest.TestCase):
         self.assertEqual(self.submit("confirm").status_code, 303)
         self.assertEqual(self.submit("resume").status_code, 303)
         self.assertEqual(self.adapter.step_calls, 1)
-        events = [json.loads(line) for line in self.system.event_path.read_text().splitlines()]
+        events = [json.loads(line) for line in self.system.event_path.read_text(encoding="utf-8").splitlines()]
         expected = ["operator_requested_pause", "operator_confirmed_takeover", "operator_resumed_console"]
         operations = [event for event in events if event.get("reason") in expected]
         self.assertEqual([event["reason"] for event in operations], expected)

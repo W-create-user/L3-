@@ -23,7 +23,7 @@ def create_app(system, *, environment, goal=None, registry=None, separate_confir
     token = token_urlsafe(32)
 
     @app.get("/")
-    def dashboard():
+    def dashboard(animation=False):
         with lock:
             latest = system.history[-1] if system.history else {}
             try:
@@ -46,10 +46,11 @@ def create_app(system, *, environment, goal=None, registry=None, separate_confir
                         if len(values) > index and math.isfinite(values[index]):
                             points.append((result["step_count"], values[index]))
             return render_template(
-                "dashboard.html", environment=environment, state=system.state,
+                "animation.html" if animation else "dashboard.html", environment=environment, state=system.state,
                 step=system.executor.adapter.step_count, latest=latest.get("summary", {}),
                 observation=observation, transitions=system.transitions[-10:],
                 stages=latest.get("stage_results", []),
+                task_events=latest.get("events", []), parent_task=latest.get("parent_task", {}),
                 active_workers=sorted(system.scheduler.active_agent_tasks),
                 token=token, revision=revision, review=review,
                 points=points, updated_at=session.updated_at, goal=session.goal,
@@ -57,6 +58,12 @@ def create_app(system, *, environment, goal=None, registry=None, separate_confir
                 separate_confirmation=separate_confirmation,
                 numeric_result=session.last_goal_result["summary"] if session.last_goal_result else None,
             )
+
+    @app.get("/animation")
+    def animation():
+        if environment != "AtropineEnvGym":
+            abort(400, "The process illustration currently supports AtropineEnvGym only.")
+        return dashboard(animation=True)
 
     @app.post("/<operation>")
     def operate(operation):
@@ -86,7 +93,7 @@ def create_app(system, *, environment, goal=None, registry=None, separate_confir
                 abort(400, "Invalid operator, reason or target range.")
             except RuntimeError as exc:
                 abort(409, str(exc))
-        return redirect(url_for("dashboard"), code=303)
+        return redirect("/animation" if request.form.get("next") == "/animation" else url_for("dashboard"), code=303)
 
     @app.after_request
     def prevent_stale_forms(response):
