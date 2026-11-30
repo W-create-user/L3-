@@ -3,12 +3,14 @@ from __future__ import annotations
 import os
 from pathlib import Path
 import sys
+from threading import current_thread, main_thread
 from uuid import uuid4
 import numpy as np
 from .base_adapter import ActionCoordinates
 from .environment_adapter import EnvironmentAdapter, legacy_termination_flags, to_plain
 
 class MAbAdapter:
+    requires_main_thread = True
     # Identical candidate validation, never silent clipping before D review.
     validate_action=EnvironmentAdapter.validate_action
     coerce_candidate=EnvironmentAdapter.coerce_candidate
@@ -73,6 +75,8 @@ class MAbAdapter:
         self._observation=obs.copy();self._done=False;self._ready=True
         return self.get_observation()
     def step(self,action):
+        if current_thread() is not main_thread():
+            raise RuntimeError('SMPL mAb signal timeout requires execution on the main thread')
         self.require_ready();action=self.validate_action(action);before=self.step_count
         self._step_calls+=1;self._version+=1;self._ready=False
         # Uncertain exceptions leave this backend unready; never retry automatically.

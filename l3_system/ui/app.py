@@ -2,9 +2,12 @@
 import argparse
 import json
 import math
+import os
 from pathlib import Path
 from secrets import compare_digest, token_urlsafe
-from threading import Lock
+from threading import Lock, Thread
+from datetime import datetime, timezone
+from uuid import uuid4
 
 from flask import Flask, abort, redirect, render_template, request, url_for
 
@@ -14,19 +17,76 @@ from .operator_session import OperatorSession
 
 
 def create_app(system, *, environment, goal=None, registry=None, separate_confirmation=False,
-               controller='reference'):
+               controller='reference', background=False, background_submit=None):
     """The CLI opts into two-step recovery; existing D HTTP harnesses retain their contract."""
     app = Flask(__name__)
     app.config["TRUSTED_HOSTS"] = ["localhost", "127.0.0.1"]
     session = OperatorSession(system, environment, goal, registry, separate_confirmation=separate_confirmation,
                               controller=controller)
+    if background and getattr(session.adapter, 'requires_main_thread', False) and background_submit is None:
+        raise ValueError('This native solver requires a main-thread background dispatcher')
     lock = Lock()
     revision = 0
     token = token_urlsafe(32)
+    job = {'running': False, 'pause': None, 'error': None, 'thread': None}
+    app.extensions['l3_background'] = job
+
+    def stop_requested():
+        with lock:
+            return job['pause'] is not None
+
+    def run_background():
+        # Only this worker accesses the simulator while running. HTTP handlers
+        # use the command mailbox, never reset or read a busy native solver.
+        result = None
+        history_start = len(system.history)
+        try:
+            result = session.cycle(stop_requested=stop_requested)
+        except BaseException as exc:
+            with lock:
+                job['error'] = type(exc).__name__
+                system._transition('takeover_requested', 'console_worker_failed',
+                                   error_type=type(exc).__name__)
+            if not isinstance(exc, Exception):
+                raise
+        finally:
+            with lock:
+                try:
+                    if job['pause'] is not None:
+                        command = job['pause']
+                        if system.state == 'autonomous':
+                            session.pause(command['operator'], command['reason'])
+                        session.record('operator_pause_applied', command['operator'], command['reason'],
+                                       requested_at=command['requested_at'],
+                                       applied_step_count=session.adapter.step_count)
+                        session.acknowledged = None
+                    if system.event_path is not None:
+                        directory = system.event_path.parent / 'console_runs'
+                        directory.mkdir(parents=True, exist_ok=True)
+                        target = directory / (job['run_id'] + '.json')
+                        temporary = target.with_suffix('.tmp')
+                        with temporary.open('w', encoding='utf-8') as stream:
+                            json.dump(_plain({'run_id': job['run_id'], 'result': result,
+                                'cycles': system.history[history_start:], 'pause': job['pause'],
+                                'error': job['error'], 'system_state': system.state}),
+                                stream, ensure_ascii=False, allow_nan=False)
+                            stream.flush()
+                            os.fsync(stream.fileno())
+                        temporary.replace(target)
+                except Exception as exc:
+                    job['error'] = type(exc).__name__
+                    system._transition('takeover_requested', 'console_audit_failed',
+                                       error_type=type(exc).__name__)
+                    raise
+                finally:
+                    job['running'] = False
 
     @app.get("/")
     def dashboard():
         with lock:
+            if job['running']:
+                return render_template('running.html', token=token, revision=revision,
+                                       pause_pending=job['pause'] is not None)
             latest = system.history[-1] if system.history else {}
             try:
                 observation = _plain(system.executor.get_observation())
@@ -60,6 +120,7 @@ def create_app(system, *, environment, goal=None, registry=None, separate_confir
                 controller=session.controller,
                 r03_enabled=bool(getattr(getattr(system.monitor, 'process_rules', None), 'enabled', False)),
                 numeric_result=session.last_goal_result["summary"] if session.last_goal_result else None,
+                worker_error=job['error'],
             )
 
     @app.post("/<operation>")
@@ -75,7 +136,40 @@ def create_app(system, *, environment, goal=None, registry=None, separate_confir
             revision += 1
             operator, reason = request.form.get("operator"), request.form.get("reason")
             try:
-                if operation == "cycle":
+                if job['running']:
+                    if operation != 'pause':
+                        raise RuntimeError('A simulation is running; request pause and wait for its receipt')
+                    session.require_operator(operator, reason)
+                    if job['pause'] is not None:
+                        raise RuntimeError('A pause request is already pending')
+                    command = {'operator': operator, 'reason': reason,
+                               'requested_at': datetime.now(timezone.utc).isoformat()}
+                    # Separate command journal: do not mutate the worker's state
+                    # machine or share its event stream from an HTTP thread.
+                    if system.event_path is not None:
+                        journal = system.event_path.with_name('operator_commands.jsonl')
+                        journal.parent.mkdir(parents=True, exist_ok=True)
+                        with journal.open('a', encoding='utf-8') as stream:
+                            stream.write(json.dumps({'event': 'pause_requested', **command},
+                                                    ensure_ascii=False) + '\n')
+                            stream.flush()
+                            os.fsync(stream.fileno())
+                    job['pause'] = command
+                elif operation == 'cycle' and background:
+                    if system.state != 'autonomous':
+                        raise RuntimeError('Human confirmation is required before another cycle')
+                    job.update(running=True, pause=None, error=None, run_id=str(uuid4()))
+                    try:
+                        if background_submit is not None:
+                            job['thread'] = background_submit(run_background)
+                        else:
+                            thread = Thread(target=run_background, name='l3-simulation', daemon=False)
+                            job['thread'] = thread
+                            thread.start()
+                    except Exception:
+                        job['running'] = False
+                        raise
+                elif operation == "cycle":
                     session.cycle()
                 elif operation == "pause":
                     session.pause(operator, reason)
@@ -127,9 +221,28 @@ def main():
         executor.reset(seed=args.seed)
         system = MultiAgentSystem(executor=executor, monitor=monitor,
                                   event_path=args.output_dir / "events.jsonl")
+        from werkzeug.serving import make_server
+        from .dispatch import MainThreadDispatcher
+        dispatcher = MainThreadDispatcher()
         app = create_app(system, environment=args.environment, goal=goal, registry=registry,
-                         separate_confirmation=True, controller=args.controller)
-        app.run(host="127.0.0.1", port=args.port)
+                         separate_confirmation=True, controller=args.controller, background=True,
+                         background_submit=dispatcher.submit)
+        server = make_server('127.0.0.1', args.port, app, threaded=True)
+        http_thread = Thread(target=server.serve_forever, name='l3-http', daemon=True)
+        http_thread.start()
+        print(f'L3 simulation console: http://127.0.0.1:{server.server_port}/', flush=True)
+        try:
+            while http_thread.is_alive():
+                dispatcher.run_once()
+        except KeyboardInterrupt:
+            pass
+        finally:
+            server.shutdown()
+            server.server_close()
+            http_thread.join()
+            # Pending commands have not yet dispatched; do not execute them on exit.
+            if app.extensions['l3_background']['running']:
+                system._transition('takeover_requested', 'console_shutdown')
 
 
 if __name__ == "__main__":

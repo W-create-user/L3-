@@ -1,0 +1,30 @@
+name: Native SMPL operator intervention
+on:
+  pull_request:
+    paths:
+      - 'l3_system/**'
+      - 'experiments/verify_operator_interruption.py'
+      - '.github/workflows/verify_operator_intervention.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  mab-intervention:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+          cache: pip
+      - run: python -m pip install -r requirements-a-release.txt
+      - run: python -m experiments.setup_a_mab
+      - run: python -m unittest l3_system.tests.test_operator_interruption -v
+      - run: python -m experiments.verify_operator_interruption --output outputs/native-intervention
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: public-smpl-operator-intervention
+          path: outputs/native-intervention/
+          if-no-files-found: ignore

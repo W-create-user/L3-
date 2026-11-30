@@ -1,0 +1,39 @@
+/workspace/scratch/7b1896e553b3/L3-review/vendor/smpl/smpl/envs/helpers/mab_helpers.py:963: SyntaxWarning: invalid escape sequence '\c'
+  plt.ylabel('T ($^\circ$C)')
+/workspace/scratch/7b1896e553b3/L3-review/vendor/smpl/smpl/envs/helpers/mab_helpers.py:972: SyntaxWarning: invalid escape sequence '\c'
+  plt.ylabel('$T_c$ ($^\circ$C)')
+/workspace/scratch/7b1896e553b3/L3-review/vendor/smpl/smpl/envs/helpers/mab_helpers.py:1237: SyntaxWarning: invalid escape sequence '\c'
+  plt.ylabel('T ($^\circ$C)')
+/workspace/scratch/7b1896e553b3/L3-review/vendor/smpl/smpl/envs/helpers/mab_helpers.py:1241: SyntaxWarning: invalid escape sequence '\c'
+  plt.ylabel('$T_c$ ($^\circ$C)')
+/workspace/scratch/7b1896e553b3/L3-review/vendor/smpl/smpl/envs/utils.py:52: SyntaxWarning: invalid escape sequence '\i'
+  normalize (bool, optional): Whether to normalize the actions taken and observations returned to a certain range. If True, the range $$\in R^n, [-1, 1]^n$$ where n is the dimension of an action/observation. Defaults to True.
+Gym has been unmaintained since 2022 and does not support NumPy 2.0 amongst other critical functionality.
+Please upgrade to Gymnasium, the maintained drop-in replacement of Gym, or contact the authors of your software and request that they upgrade.
+Users of this version of Gym should be able to simply replace 'import gym' with 'import gymnasium as gym' in the vast majority of cases.
+See the migration guide at https://gymnasium.farama.org/introduction/migration_guide/ for additional information.
+CasADi - 2026-11-30 13:20:47 WARNING("The options 't0', 'tf', 'grid' and 'output_t0' have been deprecated.
+The same functionality is provided by providing additional input arguments to the 'integrator' function, in particular:
+ * Call integrator(..., t0, tf, options) for a single output time, or
+ * Call integrator(..., t0, grid, options) for multiple grid points.
+The legacy 'output_t0' option can be emulated by including or excluding 't0' in 'grid'.
+Backwards compatibility is provided in this release only.") [.../casadi/core/integrator.cpp:692]
+Traceback (most recent call last):
+  File "<frozen runpy>", line 198, in _run_module_as_main
+  File "<frozen runpy>", line 88, in _run_code
+  File "/workspace/scratch/7b1896e553b3/L3-review/experiments/verify_operator_interruption.py", line 130, in <module>
+    result = run(parser.parse_args().output)
+             ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/workspace/scratch/7b1896e553b3/L3-review/experiments/verify_operator_interruption.py", line 102, in run
+    assert adapter.step_count == 3
+           ^^^^^^^^^^^^^^^^^^^^^^^
+AssertionError
+[MonitoringAgent] mab-public-steady-buffer | Level 0 | Pass | 观测完整性与已配置状态围栏检查通过
+[MonitoringAgent] PLAN-e119b4b4002e4df4bb2d496bcbd71a5f | Level 0 | Pass | 所有已启用的规则检查通过（含配置的 R-03 仿真围栏）
+[MonitoringAgent] PLAN-e119b4b4002e4df4bb2d496bcbd71a5f | Level 0 | Pass | 所有已启用的规则检查通过（含配置的 R-03 仿真围栏）
+Got Exception/Warning:  signal only works in main thread of the main interpreter
+[MonitoringAgent] - | Level 0 | Pass | 观测完整性与已配置状态围栏检查通过
+[MonitoringAgent] 661de3de-b4b4-4a3b-8d34-234ffdb5a645 | Level 0 | Pass | 观测完整性与已配置状态围栏检查通过
+[MonitoringAgent] PLAN-2a750b91da20462dae1cda9e40772e4f | Level 0 | Pass | 所有已启用的规则检查通过（含配置的 R-03 仿真围栏）
+[MonitoringAgent] PLAN-2a750b91da20462dae1cda9e40772e4f | Level 0 | Pass | 所有已启用的规则检查通过（含配置的 R-03 仿真围栏）
+Got Exception/Warning:  signal only works in main thread of the main interpreter

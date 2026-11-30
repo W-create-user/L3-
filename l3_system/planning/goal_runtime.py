@@ -90,8 +90,13 @@ class GoalDeadlineExceeded(TimeoutError):
     """The A numeric-goal deadline expired before dispatch."""
 
 
+class GoalInterrupted(RuntimeError):
+    """An operator requested a stop before the next simulator dispatch."""
+
+
 class GoalCycle:
-    def __init__(self, plan, sample, raw_observation, goal, registry, adapter, coordinates, state_version, deadline):
+    def __init__(self, plan, sample, raw_observation, goal, registry, adapter, coordinates, state_version, deadline,
+                 stop_requested=None):
         self.plan = plan
         self.observation = raw_observation
         self.coordinates = coordinates
@@ -99,6 +104,7 @@ class GoalCycle:
         self.adapter = adapter
         self.state_version = state_version
         self.deadline = deadline
+        self.stop_requested = stop_requested
         self.complete_ids = set()
         self.facts = {"observation_valid": sample["safety_ok"],
                       "goal_achieved": plan.evaluation["achieved"]}
@@ -144,13 +150,16 @@ class GoalCycle:
                 raise ValueError(f"Candidate outside goal action range at index {index}")
 
     def require_dispatch(self):
+        if self.stop_requested is not None and self.stop_requested():
+            raise GoalInterrupted("operator_requested_pause")
         if self.deadline is not None and time.monotonic() >= self.deadline:
             raise GoalDeadlineExceeded("Goal deadline reached before dispatch")
         if self.adapter.state_version != self.state_version:
             raise RuntimeError("Observation changed since goal planning")
 
 
-def run_numeric_goal(system, goal, registry, *, environment, timeout_seconds=None, policy=None):
+def run_numeric_goal(system, goal, registry, *, environment, timeout_seconds=None, policy=None,
+                     stop_requested=None):
     registry = validate_registry(registry)
     goal = validate_goal_spec(goal, registry)
     adapter = system.executor.adapter
@@ -195,6 +204,10 @@ def run_numeric_goal(system, goal, registry, *, environment, timeout_seconds=Non
     samples.append(sample(raw_observation, adapter.step_count, initial.get("approved") is True))
     while True:
         evaluation = evaluate_goal(samples[-1], samples[:-1], goal, registry)
+        if stop_requested is not None and stop_requested():
+            system._transition("takeover_requested", "operator_requested_pause", task_id=goal["goal_id"])
+            evaluation.update(status="failed", achieved=False, reason="operator_requested_pause")
+            break
         if deadline is not None and time.monotonic() >= deadline:
             evaluation.update(status="failed", achieved=False, reason="goal_deadline_exceeded")
             break
@@ -212,7 +225,7 @@ def run_numeric_goal(system, goal, registry, *, environment, timeout_seconds=Non
         )
         plans.append(asdict(plan))
         driver = GoalCycle(plan, samples[-1], raw_observation, goal, registry, adapter,
-                           coordinates, version, deadline)
+                           coordinates, version, deadline, stop_requested)
         proposal_pending = False
         try:
             result = system.run_cycle(action_generator=policy_callback, goal_cycle=driver)

@@ -1,0 +1,98 @@
+Gym has been unmaintained since 2022 and does not support NumPy 2.0 amongst other critical functionality.
+Please upgrade to Gymnasium, the maintained drop-in replacement of Gym, or contact the authors of your software and request that they upgrade.
+Users of this version of Gym should be able to simply replace 'import gym' with 'import gymnasium as gym' in the vast majority of cases.
+See the migration guide at https://gymnasium.farama.org/introduction/migration_guide/ for additional information.
+CasADi - 2026-11-30 13:25:43 WARNING("The options 't0', 'tf', 'grid' and 'output_t0' have been deprecated.
+The same functionality is provided by providing additional input arguments to the 'integrator' function, in particular:
+ * Call integrator(..., t0, tf, options) for a single output time, or
+ * Call integrator(..., t0, grid, options) for multiple grid points.
+The legacy 'output_t0' option can be emulated by including or excluding 't0' in 'grid'.
+Backwards compatibility is provided in this release only.") [.../casadi/core/integrator.cpp:692]
+[MonitoringAgent] mab-public-steady-buffer | Level 0 | Pass | 观测完整性与已配置状态围栏检查通过
+[MonitoringAgent] PLAN-9c3248095e2a47a0a92e3ed52eecbf53 | Level 0 | Pass | 所有已启用的规则检查通过（含配置的 R-03 仿真围栏）
+[MonitoringAgent] PLAN-9c3248095e2a47a0a92e3ed52eecbf53 | Level 0 | Pass | 所有已启用的规则检查通过（含配置的 R-03 仿真围栏）
+[MonitoringAgent] PLAN-9c3248095e2a47a0a92e3ed52eecbf53 | Level 0 | Pass | 观测完整性与已配置状态围栏检查通过
+[MonitoringAgent] PLAN-1ea1e02ca25d47819b4d1d0b7327c54c | Level 0 | Pass | 所有已启用的规则检查通过（含配置的 R-03 仿真围栏）
+[MonitoringAgent] PLAN-1ea1e02ca25d47819b4d1d0b7327c54c | Level 0 | Pass | 所有已启用的规则检查通过（含配置的 R-03 仿真围栏）
+[MonitoringAgent] PLAN-1ea1e02ca25d47819b4d1d0b7327c54c | Level 0 | Pass | 观测完整性与已配置状态围栏检查通过
+[MonitoringAgent] PLAN-1cc1ce37d39a4db9a57754b02dbf7364 | Level 0 | Pass | 所有已启用的规则检查通过（含配置的 R-03 仿真围栏）
+[MonitoringAgent] PLAN-1cc1ce37d39a4db9a57754b02dbf7364 | Level 0 | Pass | 所有已启用的规则检查通过（含配置的 R-03 仿真围栏）
+[MonitoringAgent] PLAN-1cc1ce37d39a4db9a57754b02dbf7364 | Level 0 | Pass | 观测完整性与已配置状态围栏检查通过
+[MonitoringAgent] - | Level 0 | Pass | 观测完整性与已配置状态围栏检查通过
+[MonitoringAgent] 8a9e60d7-66f8-4cc0-95eb-8e44e82495e9 | Level 0 | Pass | 观测完整性与已配置状态围栏检查通过
+[MonitoringAgent] PLAN-b1ab7c0ae8cc4bb8b7445d8efcd62256 | Level 0 | Pass | 所有已启用的规则检查通过（含配置的 R-03 仿真围栏）
+[MonitoringAgent] PLAN-b1ab7c0ae8cc4bb8b7445d8efcd62256 | Level 0 | Pass | 所有已启用的规则检查通过（含配置的 R-03 仿真围栏）
+[MonitoringAgent] PLAN-b1ab7c0ae8cc4bb8b7445d8efcd62256 | Level 0 | Pass | 观测完整性与已配置状态围栏检查通过
+[MonitoringAgent] PLAN-7dd7981a03244774a7fc04468bb16ea5 | Level 0 | Pass | 所有已启用的规则检查通过（含配置的 R-03 仿真围栏）
+[MonitoringAgent] PLAN-7dd7981a03244774a7fc04468bb16ea5 | Level 0 | Pass | 所有已启用的规则检查通过（含配置的 R-03 仿真围栏）
+[MonitoringAgent] PLAN-7dd7981a03244774a7fc04468bb16ea5 | Level 0 | Pass | 观测完整性与已配置状态围栏检查通过
+[MonitoringAgent] PLAN-45cdf5f13b584189a5fd4cdc6feb59bb | Level 0 | Pass | 所有已启用的规则检查通过（含配置的 R-03 仿真围栏）
+[MonitoringAgent] PLAN-45cdf5f13b584189a5fd4cdc6feb59bb | Level 0 | Pass | 所有已启用的规则检查通过（含配置的 R-03 仿真围栏）
+[MonitoringAgent] PLAN-45cdf5f13b584189a5fd4cdc6feb59bb | Level 0 | Pass | 观测完整性与已配置状态围栏检查通过
+{
+  "python": "3.12.14 (main, Aug 25 2026, 14:00:49) [Clang 22.1.3 ]",
+  "public_simulation_only": true,
+  "formal_holdout_executed": false,
+  "overall_project_accepted": false,
+  "passed": true,
+  "operations": [
+    {
+      "operation": "cycle",
+      "http_status": 303,
+      "step_calls": 3,
+      "state": "autonomous"
+    },
+    {
+      "operation": "pause",
+      "http_status": 303,
+      "step_calls": 3,
+      "state": "takeover_requested"
+    },
+    {
+      "operation": "revise",
+      "http_status": 303,
+      "step_calls": 3,
+      "state": "takeover_requested"
+    },
+    {
+      "operation": "resume",
+      "http_status": 409,
+      "step_calls": 3,
+      "state": "takeover_requested"
+    },
+    {
+      "operation": "confirm",
+      "http_status": 303,
+      "step_calls": 3,
+      "state": "takeover_requested"
+    },
+    {
+      "operation": "resume",
+      "http_status": 303,
+      "step_calls": 3,
+      "state": "autonomous"
+    },
+    {
+      "operation": "cycle",
+      "http_status": 303,
+      "step_calls": 6,
+      "state": "autonomous"
+    }
+  ],
+  "environment": "MAbEnvGym",
+  "seed": 26001,
+  "actual_steps": 6,
+  "revised_goal": {
+    "lower": 14.85,
+    "upper": 14.95,
+    "unit": "dm"
+  },
+  "revised_preclip_levels_dm": [
+    14.900001477091624,
+    14.900001477091624,
+    14.900001477091624
+  ],
+  "r03_enabled": true,
+  "controller_changed_action": true,
+  "independent_human_signoff": false
+}
