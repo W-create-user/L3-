@@ -99,6 +99,28 @@ class MessageRouterCore:
         self.duplicate_acks = 0
         self._lock = threading.RLock()
 
+    def _mark_execution_unknown(self, message_id, record, reason, now_wall=None):
+        if record["status"] != "inflight":
+            return None
+        timestamp = self.wall_clock() if now_wall is None else now_wall
+        record["status"] = "outcome_unknown"
+        record["outcome_unknown_at"] = timestamp
+        self._remove_from_queue(record["message"]["recipient"], message_id)
+        event = {
+            "event_id": uuid4().hex,
+            "event": "execution_outcome_unknown",
+            "role": record["message"]["recipient"],
+            "reason": reason,
+            "message_id": message_id,
+            "detected_at": timestamp,
+            "takeover_required": True,
+        }
+        self.role_loss_events.append(event)
+        self.takeover_event_history.append(event)
+        self.takeover_event_ids.append(event["event_id"])
+        self.takeover_required = True
+        return event
+
     def _mark_role_lost(self, role, session, now, reason):
         if not session or not session["active"]:
             return None
@@ -110,10 +132,10 @@ class MessageRouterCore:
                 continue
             pending_message_ids.append(message_id)
             if record["message"].get("execution_intent") is True:
-                record["status"] = "outcome_unknown"
-                record["outcome_unknown_at"] = self.wall_clock()
+                self._mark_execution_unknown(
+                    message_id, record, "agent_lost_with_execution_inflight:" + reason
+                )
                 unknown_execution_ids.append(message_id)
-                self._remove_from_queue(role, message_id)
         event = {
             "event_id": uuid4().hex,
             "event": "agent_lost",
@@ -283,21 +305,9 @@ class MessageRouterCore:
             if now_wall >= record["message"]["expires_at"]:
                 if (record["status"] == "inflight"
                         and record["message"].get("execution_intent") is True):
-                    record["status"] = "outcome_unknown"
-                    record["outcome_unknown_at"] = now_wall
-                    self.takeover_required = True
-                    event = {
-                        "event_id": uuid4().hex,
-                        "event": "execution_outcome_unknown",
-                        "role": record["message"]["recipient"],
-                        "reason": "execution_message_expired_while_inflight",
-                        "message_id": message_id,
-                        "detected_at": now_wall,
-                        "takeover_required": True,
-                    }
-                    self.role_loss_events.append(event)
-                    self.takeover_event_history.append(event)
-                    self.takeover_event_ids.append(event["event_id"])
+                    self._mark_execution_unknown(
+                        message_id, record, "execution_message_expired_while_inflight", now_wall
+                    )
                 else:
                     record["status"] = "expired"
                     record["expired_at"] = now_wall
@@ -454,14 +464,22 @@ class MessageRouterCore:
                 if record["message"].get("execution_intent") is True and self.takeover_required:
                     continue
                 if record["status"] == "inflight":
-                    if record["session_id"] == session_id:
+                    if record["message"].get("execution_intent") is True:
+                        if (record["session_id"] == session_id
+                                and now - record["delivered_at"] < self.delivery_lease_seconds):
+                            delivery_id = record["delivery_id"]
+                        else:
+                            self._mark_execution_unknown(
+                                message_id, record, "execution_delivery_lease_expired_or_session_changed"
+                            )
+                            continue
+                    elif record["session_id"] == session_id:
                         if now - record["delivered_at"] < self.delivery_lease_seconds:
                             delivery_id = record["delivery_id"]
                         else:
                             delivery_id = None
                     else:
-                        # A different registered session means the prior process
-                        # exited or its heartbeat expired; redeliver immediately.
+                        # Non-execution coordination messages are at-least-once.
                         delivery_id = None
                 else:
                     delivery_id = None
@@ -471,7 +489,6 @@ class MessageRouterCore:
                     record["delivered_at"] = now
                     record["session_id"] = session_id
                     record["status"] = "inflight"
-                record["delivered_at"] = now
                 message = copy.deepcopy(record["message"])
                 message["delivery_id"] = record["delivery_id"]
                 message["delivery_attempt"] = record["delivery_attempt"]
