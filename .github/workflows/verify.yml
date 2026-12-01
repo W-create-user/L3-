@@ -67,6 +67,7 @@ jobs:
         run: |
           python -m deliverables.C10.acceptance --out outputs/c-acceptance
           python -m experiments.verify_four_process_zmq --output outputs/four-process-zmq
+          python -m experiments.verify_zmq_gateway_execution --output outputs/zmq-gateway-execution
       - uses: actions/upload-artifact@v4
         if: always()
         with:
