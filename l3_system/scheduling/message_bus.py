@@ -697,7 +697,10 @@ class ZmqMessageClient(_MessageClientBase):
         )
 
     def _reconnect(self):
+        # A fresh ROUTER identity prevents a delayed response on the old
+        # connection from being consumed as the reply to a later request.
         self.endpoint.close()
+        self.identity = f"{self.role}:{uuid4().hex}".encode("ascii")
         self.endpoint = ZmqDealerEndpoint(
             address=self.address,
             identity=self.identity,
