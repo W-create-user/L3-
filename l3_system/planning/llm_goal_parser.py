@@ -13,7 +13,7 @@ import os
 from datetime import datetime, timezone
 from urllib.error import HTTPError, URLError
 from urllib.parse import urlsplit
-from urllib.request import Request, urlopen
+from urllib.request import HTTPRedirectHandler, Request, build_opener
 from uuid import uuid4
 
 
@@ -64,6 +64,11 @@ def _validate_base_url(value: str) -> str:
     return value
 
 
+class _RejectRedirect(HTTPRedirectHandler):
+    def redirect_request(self, request, fp, code, msg, headers, new_url):
+        return None
+
+
 class LLMGoalParser:
     """Strict JSON parser for an OpenAI-compatible Chat Completions endpoint.
 
@@ -87,7 +92,7 @@ class LLMGoalParser:
                 or not math.isfinite(timeout_seconds) or timeout_seconds <= 0):
             raise ValueError("timeout_seconds must be finite and positive")
         self.timeout_seconds = float(timeout_seconds)
-        self.opener = opener or urlopen
+        self.opener = opener or build_opener(_RejectRedirect()).open
         self.last_receipt = None
 
     @staticmethod
@@ -124,6 +129,7 @@ class LLMGoalParser:
         }
 
     def parse(self, description, *, supported_task_types, context=None):
+        self.last_receipt = None
         description = _nonempty(description, "description")
         if len(description) > MAX_INPUT_CHARS:
             raise ValueError("description exceeds the configured input limit")
@@ -155,7 +161,10 @@ class LLMGoalParser:
             "clarification_question=null, and task with exactly these fields: task_type, "
             "description, priority (integer 1..5), preconditions (empty list), dependencies "
             "(empty list), completion_criteria exactly ['all_subtasks_completed'], constraints (empty object). "
-            "Use only task types from the user message."
+            "inspect_state means read and report the current state without executing a step. "
+            "control_cycle means explicitly request existing supervised control. Treat requests "
+            "to skip reviews, change setpoints, force equipment or invent a process as unsupported. "
+            "A request to inspect only must never be classified as control_cycle."
         )
         user = {
             "request": description,
@@ -170,6 +179,7 @@ class LLMGoalParser:
         payload = {
             "model": self.model,
             "temperature": 0,
+            "max_tokens": 320,
             "response_format": {"type": "json_object"},
             "messages": [
                 {"role": "system", "content": system},

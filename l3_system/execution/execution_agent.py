@@ -44,6 +44,12 @@ class ExecutionAgent:
     def get_observation(self):
         return self.adapter.get_observation()
 
+    def get_safety_observation(self):
+        accessor = getattr(self.adapter, 'get_safety_observation', None)
+        if not callable(accessor):
+            raise RuntimeError('Current pre-clip safety evidence is unavailable')
+        return accessor()
+
     def cancel_action_request(self, request_id, reason):
         """Discard an abandoned candidate without advancing the environment."""
         pending = self._pending.pop(request_id, None)

@@ -23,11 +23,25 @@ pre { white-space: pre-wrap; overflow-wrap: anywhere; }
 {% if latest %}<p>最近任务 <code>{{ latest.task_id }}</code> · {{ latest.run_status }}{% if latest.failure_reason %} · {{ latest.failure_reason }}{% endif %}</p>{% endif %}
 {% if goal %}<p>目标 {{ goal.variable }} [{{ goal.target_range.lower }}, {{ goal.target_range.upper }}] {{ goal.unit }}</p>{% endif %}
 {% if numeric_result %}<p>数值目标 {{ numeric_result.status }} · {{ numeric_result.reason or '判据达成' }}</p>{% endif %}
-{% if state == "autonomous" %}
+{% if state == "autonomous" and llm_enabled %}
+<h2>下达控制任务</h2>
+<form method="post" action="{{ url_for('operate', operation='plan') }}">
+  <input type="hidden" name="token" value="{{ token }}">
+  <input type="hidden" name="revision" value="{{ revision }}">
+  <label>任务描述 <input name="task_description" maxlength="4000" required placeholder="例如：只检查当前仿真状态"></label>
+  <button>生成任务预览</button>
+</form>
+{% if planning_feedback %}<p role="status">{{ planning_feedback }}</p>{% endif %}
+{% if proposal %}
+<p>模型 {{ proposal.receipt.model }} · {{ proposal.task.description }}</p>
+<p>任务类型 {{ proposal.task.task_type }}{% if goal and proposal.task.task_type == 'control_cycle' %} · 按上方液位范围与当前控制器运行，最多 {{ goal.max_steps }} 步{% endif %}</p>
+{% endif %}
+{% endif %}
+{% if state == "autonomous" and (not llm_enabled or proposal) %}
 <form method="post" action="{{ url_for('operate', operation='cycle') }}">
   <input type="hidden" name="token" value="{{ token }}">
   <input type="hidden" name="revision" value="{{ revision }}">
-  <button>{{ '运行数值目标' if goal else '执行一个仿真周期' }}</button>
+  <button>{{ '确认并运行预览任务' if llm_enabled else ('运行数值目标' if goal else '执行一个仿真周期') }}</button>
 </form>
 {% endif %}
 {% if state in ["autonomous", "takeover_requested"] %}

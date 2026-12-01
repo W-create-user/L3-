@@ -9,7 +9,7 @@ from l3_system.planning.goals import validate_goal_spec, validate_registry
 
 class OperatorSession:
     def __init__(self, system, environment, goal=None, registry=None, *, separate_confirmation=False,
-                 controller='reference'):
+                 controller='reference', llm_parser=None):
         if (goal is None) != (registry is None):
             raise ValueError("Supply both a GoalSpec and its registry")
         self.system = system
@@ -18,6 +18,8 @@ class OperatorSession:
         self.registry = validate_registry(registry) if registry is not None else None
         self.goal = validate_goal_spec(goal, self.registry) if goal is not None else None
         self.controller = controller
+        self.llm_parser = llm_parser
+        self.proposal = None
         from l3_system.integration import build_goal_policy
         build_goal_policy(system.executor.adapter, self.goal, self.registry, controller)
         if self.goal is not None and self.goal["environment_id"] != environment:
@@ -108,9 +110,39 @@ class OperatorSession:
             self.last_goal_result = None
         self.updated_at = datetime.now(timezone.utc).isoformat()
 
+    def plan(self, description):
+        if self.llm_parser is None or self.system.state != "autonomous":
+            raise RuntimeError("LLM planning is unavailable in this session state")
+        self.proposal = None
+        task, receipt = self.system.decision.create_task_from_natural_language(
+            description, self.llm_parser,
+            context={"environment_id": self.environment, "numeric_goal_configured": self.goal is not None})
+        if task.task_type == "control_cycle" and self.goal is not None and self.adapter.step_count != 0:
+            raise RuntimeError("Start a fresh episode before planning another numeric goal")
+        self.system._transition(self.system.state, "llm_plan_previewed",
+                                task_id=task.task_id, reasoning_receipt=receipt)
+        self.proposal = {"task": task, "receipt": receipt, "binding": self.confirmation_key()}
+
+    def require_current_plan(self):
+        if (self.proposal is None or self.proposal["binding"] != self.confirmation_key()
+                or self.system.state != "autonomous"):
+            raise RuntimeError("Generate a fresh plan before confirming execution")
+
     def cycle(self, *, stop_requested=None):
-        if self.goal is None:
-            result = self.system.run_cycle()
+        task_type = None
+        proposal = None
+        if self.llm_parser is not None:
+            self.require_current_plan()
+            proposal, self.proposal = self.proposal, None
+            task = proposal["task"]
+            task_type = task.task_type
+            self.system._transition(self.system.state, "llm_plan_confirmed",
+                                    task_id=task.task_id, reasoning_receipt=proposal["receipt"])
+        if self.goal is None or task_type == "inspect_state":
+            kwargs = {"stop_requested": stop_requested}
+            if task_type is not None:
+                kwargs["goal"] = {"task_type": task.task_type, "description": task.description, "priority": task.priority}
+            result = self.system.run_cycle(**kwargs)
         else:
             from l3_system.integration import build_goal_policy
             result = run_numeric_goal(self.system, self.goal, self.registry,
@@ -119,5 +151,8 @@ class OperatorSession:
                                       policy=build_goal_policy(self.adapter, self.goal, self.registry, self.controller))
             result['summary']['controller'] = self.controller
             self.last_goal_result = result
+        if proposal is not None:
+            result["summary"]["llm_preview_task_id"] = task.task_id
+            result["summary"]["llm_request_id"] = proposal["receipt"]["request_id"]
         self.updated_at = datetime.now(timezone.utc).isoformat()
         return result
