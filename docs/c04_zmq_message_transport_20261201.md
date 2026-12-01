@@ -68,7 +68,7 @@ client.close()
 
 ### 为什么不做“自动重发所有消息”
 
-如果 B 已调用 SMPL step，但在发送 ACK 前进程崩溃，传输层无法仅凭超时判断动作是否执行。自动重发可能造成重复物理步进。因此执行意图消息必须进入结果未知状态，先核对 B 网关记录和环境 state_version/step 计数，再由人工确认继续或开启新 episode。
+如果 B 已调用 SMPL step，但在发送 ACK 前进程崩溃，传输层无法仅凭超时判断动作是否执行。自动重发可能造成重复物理步进。因此执行意图消息必须进入结果未知状态，先核对 B 网关记录、可追溯执行日志和环境 state_version/step 计数，再由人工确认继续或开启新 episode。确认“已执行/未执行”必须提供具体 message_id 与 evidence_ref；开启新 episode 则记录新 episode_id。当前 JointActionGateway 的结果台账是进程内状态，并非跨进程持久化 exactly-once 账本，不能把它描述为分布式持久执行凭据。
 
 ## 5. 复现
 
