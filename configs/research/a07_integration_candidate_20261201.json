@@ -1,0 +1,42 @@
+{
+  "candidate_id": "L3-A07-20261201",
+  "candidate_status": "research_integration_candidate",
+  "date": "2026-12-01",
+  "default_seed": 1101,
+  "supported_simulation_environments": [
+    "AtropineEnvGym",
+    "MAbEnvGym"
+  ],
+  "message_transport_backends": [
+    "local",
+    "zmq"
+  ],
+  "message_schema_version": "L3-AgentMessage/1.0",
+  "logical_agent_roles": [
+    "A",
+    "B",
+    "C",
+    "D"
+  ],
+  "execution_authority": "B.ExecutionAgent",
+  "maximum_environment_steps_per_control_cycle": 1,
+  "mandatory_safety_review_points": [
+    "preflight",
+    "pre_dispatch"
+  ],
+  "default_atropine_r03_activation": false,
+  "acceptance_invariants": {
+    "normal_control_cycle_step_delta": 1,
+    "rejected_candidate_step_delta": 0,
+    "dependency_blocked_step_delta": 0,
+    "all_c_locks_released_after_terminal_feedback": true,
+    "no_retry_after_unknown_execution_outcome": true,
+    "message_ack_means_transport_receipt_only": true
+  },
+  "evidence_boundaries": {
+    "fake_adapter_tests_are_not_smpl_runs": true,
+    "four_process_transport_tests_are_separate_from_main_smpl_orchestration": true,
+    "logical_worker_bids_are_not_physical_equipment_telemetry": true,
+    "research_candidate_is_not_production_safety_certification": true
+  }
+}
