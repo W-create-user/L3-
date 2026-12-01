@@ -243,11 +243,8 @@ class MAbJointOrchestrator:
             if buffer_candidate_pending:
                 self.buffer_policy.commit(False)
                 buffer_candidate_pending = False
-            assignments = assignments or self._collect_awarded_assignments(plan)
+            assignments.update(self._collect_awarded_assignments(plan))
             feedback, feedback_error = self._safe_terminal_feedback(assignments, record)
-            if record["step_delta"] != 0 or not bool(self.scheduler.active_agent_tasks):
-                if record["step_delta"] != 0 and not record["success"]:
-                    self.takeover_required = True
             result = self._result(plan, [], assignments, actions, feedback, record, cycle_id)
             result["orchestration_error"] = type(error).__name__ + ": " + str(error)
             if feedback_error is not None:
