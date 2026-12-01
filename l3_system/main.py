@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import argparse
 import copy
+import hashlib
 import json
 import time
 from datetime import datetime, timezone
@@ -23,6 +24,9 @@ from l3_system.execution import EnvironmentAdapter, ExecutionAgent
 from l3_system.scheduling.worker_registry import Worker, WorkerRegistry
 from l3_system.scheduling.message_bus import MessageBusError
 from l3_system.scheduling.transport import TransportError, TransportTimeout
+
+DEFAULT_CONTROL_GOAL = "执行一次仿真控制任务"
+DEFAULT_INSPECT_GOAL = "检查当前仿真状态"
 
 OWNER_BY_TASK = {
     "collect_observation": EXECUTOR_ID,
@@ -56,6 +60,28 @@ def _plain(value):
     if isinstance(value, (list, tuple)):
         return [_plain(v) for v in value]
     return value
+
+
+def _observation_reference(values):
+    data = json.dumps(_plain(values), separators=(",", ":"), allow_nan=False).encode("utf-8")
+    return {"encoding": "finite-json-array", "shape": list(np.shape(values)),
+            "sha256": hashlib.sha256(data).hexdigest()}
+
+
+def _lifecycle_message_data(payload):
+    """Keep full observations in the B request and result, outside the bus frame."""
+    message = dict(payload)
+    if "observation" in message:
+        message["observation_ref"] = _observation_reference(message.pop("observation"))
+    if "request" in message:
+        request = message["request"]
+        message["observation_ref"] = _observation_reference(request["observation"])
+        message["request"] = {
+            key: request[key] for key in (
+                "schema_version", "request_id", "task_id", "subtask_id", "episode_id", "state_version", "action",
+            )
+        }
+    return message
 
 
 def configured_bids(task):
@@ -204,6 +230,9 @@ def run_control_cycle(*, goal, executor, monitor, executor_id=EXECUTOR_ID,
     def route(sender, recipient, kind, task_ref, data):
         if message_transport is None:
             return None
+        data = _lifecycle_message_data(data)
+        if kind == "stage_result":
+            data["result"] = _lifecycle_message_data(data["result"])
         task_ref = task_ref or {}
         result = message_transport.exchange(
             sender,
@@ -319,9 +348,7 @@ def run_control_cycle(*, goal, executor, monitor, executor_id=EXECUTOR_ID,
                 if executor.adapter.step_calls != before:
                     raise RuntimeError("Preparing an action advanced the environment")
                 payload = {"request": request}
-                route("B", "D", "action_candidate", execution_subtask, {
-                    "request": request, "observation": observation
-                })
+                route("B", "D", "action_candidate", execution_subtask, {"request": request})
             elif name == "safety_review":
                 review = checker(copy.deepcopy(request), copy.deepcopy(observation))
                 payload = {"safety_decision": review}
@@ -341,15 +368,15 @@ def run_control_cycle(*, goal, executor, monitor, executor_id=EXECUTOR_ID,
                 # Fresh synchronous review is bound to the original pending request.
                 final_review = checker(copy.deepcopy(request), executor.get_observation())
                 review = final_review
-                if stop_requested is not None and stop_requested():
-                    raise GoalInterrupted("operator_requested_pause")
-                if goal_cycle is not None:
-                    goal_cycle.require_dispatch()
                 route("D", "B", "safety_decision", subtask, {
                     "request_id": request.get("request_id"),
                     "review_stage": "pre_dispatch",
                     "decision": final_review,
                 })
+                if stop_requested is not None and stop_requested():
+                    raise GoalInterrupted("operator_requested_pause")
+                if goal_cycle is not None:
+                    goal_cycle.require_dispatch()
                 dispatch_started = final_review["decision"] == "pass"
                 execution = executor.execute_action(request, final_review)
                 if (execution.get("task_id") != parent["task_id"] or execution.get("subtask_id") != sid
@@ -517,7 +544,7 @@ def execute_awarded_subtask(*, parent_task, c_task, assignment, scheduler,
     feedback_result = update_scheduler_from_result(scheduler, result)
     return {"execution_result": result, "scheduler_feedback": feedback_result}
 
-def run_live(*, goal="执行一次仿真控制任务", source_dir=None, seed=1101,
+def run_live(*, goal=None, source_dir=None, seed=1101,
              max_steps=60, output_dir=None, cycles=1, scenario="normal",
              environment="AtropineEnvGym", goal_spec=None, goal_registry=None, timeout_seconds=None,
              bid_provider=None, worker_registry=None, controller="reference", process_rules=None,
@@ -531,14 +558,22 @@ def run_live(*, goal="执行一次仿真控制任务", source_dir=None, seed=110
         raise ValueError("Unknown scenario")
     if type(llm_intent) is not bool:
         raise ValueError("llm_intent must be boolean")
-    if llm_intent and (goal_spec is not None or environment != "AtropineEnvGym" or scenario == "reject" or cycles != 1):
-        raise ValueError("LLM intent mode currently supports Atropine task templates only; numeric goals and reject probes remain separate")
+    if llm_intent and (scenario == "reject" or cycles != 1):
+        raise ValueError("LLM intent requires one explicitly requested inspection or control run")
+    if llm_intent and scenario == "normal" and goal is None:
+        raise ValueError("LLM-assisted control requires an explicit --goal")
+    if llm_intent and scenario == "normal" and environment == "MAbEnvGym" and goal_spec is None:
+        raise ValueError("LLM-assisted mAb control requires an explicit GoalSpec and registry")
     if (goal_spec is None) != (goal_registry is None):
         raise ValueError("goal_spec and goal_registry must be supplied together")
     if goal_spec is not None and (scenario != "normal" or cycles != 1):
         raise ValueError("A numeric goal manages its own cycles and requires the normal scenario")
     if controller not in {"reference", "buffer-p"} or (controller != "reference" and goal_spec is None):
         raise ValueError("buffer-p requires an explicit numeric goal and registry")
+    if scenario == "inspect" and (not llm_intent or goal is None):
+        goal = DEFAULT_INSPECT_GOAL
+    elif goal is None:
+        goal = DEFAULT_CONTROL_GOAL
     from l3_system.integration import build_monitor, build_goal_policy
     from l3_system.planning.goal_runtime import open_environment
     out = Path(output_dir) if output_dir else Path("outputs") / (datetime.now().strftime("%Y%m%d_%H%M%S_") + uuid4().hex[:8])
@@ -571,9 +606,20 @@ def run_live(*, goal="执行一次仿真控制任务", source_dir=None, seed=110
             results = []
             if goal_spec is not None:
                 from l3_system.planning.goal_runtime import run_numeric_goal
+                policy = build_goal_policy(adapter, goal_spec, goal_registry, controller)
+                if llm_parser is not None:
+                    task, receipt = system.decision.create_task_from_natural_language(
+                        goal, llm_parser,
+                        context={"environment_id": environment, "numeric_goal_configured": True},
+                        allowed_task_types=("control_cycle",),
+                    )
+                    system._transition(system.state, "llm_intent_structured", task_id=task.task_id,
+                                       goal_id=goal_spec["goal_id"], reasoning_receipt=receipt)
                 result = run_numeric_goal(system, goal_spec, goal_registry,
                                           environment=environment, timeout_seconds=timeout_seconds,
-                                          policy=build_goal_policy(adapter, goal_spec, goal_registry, controller))
+                                          policy=policy)
+                if llm_parser is not None:
+                    result["summary"].update(llm_task_id=task.task_id, llm_request_id=receipt["request_id"])
                 result["summary"].update(seed=seed, adapter_max_steps=max_steps,
                                          total_step_calls=adapter.step_calls, controller=controller)
                 (out / "result.json").write_text(json.dumps(_plain(result), ensure_ascii=False, indent=2),
@@ -584,13 +630,15 @@ def run_live(*, goal="执行一次仿真控制任务", source_dir=None, seed=110
                 if adapter.done:
                     break
                 result = system.run_cycle(
-                    goal="检查当前仿真状态" if scenario == "inspect" else goal,
+                    goal=goal,
                     action_generator=(lambda obs, space, attempt: space.high.astype(float) + 1) if scenario == "reject" else None,
                     llm_parser=llm_parser, llm_read_only=llm_parser is not None and scenario == "inspect")
                 results.append(result)
                 if result["summary"]["run_status"] != "completed":
                     break
             summary = dict(results[-1]["summary"])
+            if llm_parser is not None:
+                summary.update(llm_task_id=summary["task_id"], llm_request_id=llm_parser.last_receipt["request_id"])
             summary.update({"environment": f"SMPL.{environment}", "seed": seed,
                             "scenario": scenario, "requested_cycles": cycles,
                             "finished_cycles": len(results), "total_step_calls": adapter.step_calls,
@@ -608,8 +656,10 @@ def run_live(*, goal="执行一次仿真控制任务", source_dir=None, seed=110
     except Exception as exc:
         if monitor is not None:
             monitor.export_logs(out / "D_reviews.jsonl")
-        (out / "run_error.json").write_text(json.dumps({"run_status": "blocked_or_failed",
-            "exception_type": type(exc).__name__, "exception": str(exc)}, ensure_ascii=False, indent=2), encoding="utf-8")
+        failure = {"run_status": "blocked_or_failed", "exception_type": type(exc).__name__, "exception": str(exc)}
+        if llm_parser is not None and llm_parser.last_receipt is not None:
+            failure["reasoning_receipt"] = llm_parser.last_receipt
+        (out / "run_error.json").write_text(json.dumps(failure, ensure_ascii=False, indent=2), encoding="utf-8")
         raise
     finally:
         if message_transport is not None:
@@ -621,7 +671,7 @@ def main(argv=None):
     parser.add_argument("--transport", choices=["local", "zmq"], default="local",
                         help="Route A/B/C/D lifecycle messages through the local or ZeroMQ message bus")
     parser.add_argument("--scenario", choices=["normal", "reject", "inspect"], default="normal")
-    parser.add_argument("--goal", default="执行一次仿真控制任务",
+    parser.add_argument("--goal",
                         help="Natural-language task; use --llm-intent for configured LLM parsing")
     parser.add_argument("--llm-intent", action="store_true",
                         help="Use the configured LLM to structure intent into an existing DecisionAgent template")
@@ -642,7 +692,7 @@ def main(argv=None):
     if args.offline_preview:
         if args.llm_intent:
             parser.error("--llm-intent requires a live API call; it is not available in offline preview")
-        goal = "检查当前仿真状态" if args.scenario == "inspect" else args.goal
+        goal = DEFAULT_INSPECT_GOAL if args.scenario == "inspect" else (args.goal if args.goal is not None else DEFAULT_CONTROL_GOAL)
         print(json.dumps(DecisionAgent.task_to_dict(DecisionAgent().create_task(goal)), ensure_ascii=False, indent=2))
         return
     result = run_live(goal=args.goal, source_dir=args.source_dir, seed=args.seed, max_steps=args.max_steps,

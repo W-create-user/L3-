@@ -5,6 +5,7 @@ from uuid import uuid4
 
 from l3_system.planning.goal_runtime import run_numeric_goal
 from l3_system.planning.goals import validate_goal_spec, validate_registry
+from l3_system.planning.llm_goal_parser import LLMClarificationRequired, LLMRequestError
 
 
 class OperatorSession:
@@ -116,14 +117,28 @@ class OperatorSession:
         self.proposal = None
         if scope not in ("inspect_state", "supervised_control"):
             raise ValueError("请选择有效的任务权限")
-        task, receipt = self.system.decision.create_task_from_natural_language(
-            description, self.llm_parser,
-            context={"environment_id": self.environment, "numeric_goal_configured": self.goal is not None},
-            allowed_task_types=("inspect_state",) if scope == "inspect_state" else None)
-        if task.task_type == "control_cycle" and self.goal is not None and self.adapter.step_count != 0:
-            raise RuntimeError("Start a fresh episode before planning another numeric goal")
+        control_configured = self.environment != "MAbEnvGym" or self.goal is not None
+        allow_control = scope == "supervised_control" and control_configured
+        try:
+            task, receipt = self.system.decision.create_task_from_natural_language(
+                description, self.llm_parser,
+                context={"environment_id": self.environment, "numeric_goal_configured": self.goal is not None},
+                allowed_task_types=("inspect_state", "control_cycle") if allow_control else ("inspect_state",),
+            )
+            if task.task_type == "control_cycle" and self.goal is not None and self.adapter.step_count != 0:
+                raise LLMRequestError("请先启用新仿真回合，再运行数值目标。")
+        except (LLMRequestError, ValueError) as exc:
+            reason = "llm_plan_clarification" if isinstance(exc, LLMClarificationRequired) else "llm_plan_rejected"
+            self.system._transition(
+                self.system.state, reason, operator_scope=scope,
+                state_version=self.adapter.state_version, error_type=type(exc).__name__,
+                reasoning_receipt=getattr(self.llm_parser, "last_receipt", None),
+            )
+            raise
         self.system._transition(self.system.state, "llm_plan_previewed",
                                 task_id=task.task_id, task_type=task.task_type, operator_scope=scope,
+                                state_version=self.adapter.state_version,
+                                goal_id=self.goal["goal_id"] if self.goal is not None else None,
                                 reasoning_receipt=receipt)
         self.proposal = {"task": task, "receipt": receipt, "binding": self.confirmation_key()}
 
@@ -157,7 +172,15 @@ class OperatorSession:
             result['summary']['controller'] = self.controller
             self.last_goal_result = result
         if proposal is not None:
-            result["summary"]["llm_preview_task_id"] = task.task_id
-            result["summary"]["llm_request_id"] = proposal["receipt"]["request_id"]
+            summary = result["summary"]
+            request_id = proposal["receipt"]["request_id"]
+            summary.update(llm_preview_task_id=task.task_id, llm_request_id=request_id)
+            cycles = result.get("cycles", [])
+            runtime_task_id = cycles[-1]["summary"]["task_id"] if cycles else summary.get("task_id")
+            self.system._transition(
+                self.system.state, "llm_plan_finished", preview_task_id=task.task_id,
+                task_id=runtime_task_id, request_id=request_id,
+                run_status=summary.get("run_status", summary.get("status")), state_version=self.adapter.state_version,
+            )
         self.updated_at = datetime.now(timezone.utc).isoformat()
         return result

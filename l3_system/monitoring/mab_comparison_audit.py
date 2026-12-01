@@ -3,6 +3,8 @@ import hashlib,json,math
 from pathlib import Path
 import numpy as np
 
+from l3_system.monitoring.energy_metrics import audit_paired_energy
+
 ARMS=('traditional_controller','single_agent','four_agent')
 
 
@@ -10,7 +12,7 @@ def _finite_number(value):
     return type(value) in (int, float) and math.isfinite(value)
 
 
-def audit(root,source_root=None):
+def audit(root,source_root=None, *, power_records=None):
     root=Path(root);plan=json.loads((root/'frozen_plan.json').read_text())
     report=json.loads((root/'summary.json').read_text())
     if plan.get('schema_version')!='D07MAbPaired/1.0' or report.get('schema_version')!='D24MAbSystemComparison/1.0':
@@ -116,6 +118,12 @@ def audit(root,source_root=None):
                 'success_rate':sum(r['success'] for r in rs)/sum(r['started'] for r in rs) if any(r['started'] for r in rs) else None,
                 'mean_simulated_makespan_min_success_only':float(np.mean([r['simulated_makespan_min'] for r in rs if r['success']])) if any(r['success'] for r in rs) else None,
                 'mean_software_wall_seconds':float(np.mean([r['wall_seconds'] for r in rs]))}
+    energy = None
+    if power_records is not None:
+        power_data = Path(power_records).read_bytes()
+        energy = audit_paired_energy(json.loads(power_data), reviewed, plan_sha256=report['plan_sha256'],
+                                     sampling_period_min=sampling_period)
+        energy['power_records_sha256'] = hashlib.sha256(power_data).hexdigest()
     return {'schema_version':'D24MAbRawAudit/1.0','planned_runs':90,'started_runs':sum(r['started'] for r in reviewed),
         'successful_runs':sum(r['success'] for r in reviewed),'raw_step_calls':sum(r['step_calls'] for r in reviewed),
         'paired_groups':30,'unique_initial_state_fingerprints':len(unique),'identical_action_sequence_pairs':same_actions,
@@ -123,14 +131,15 @@ def audit(root,source_root=None):
         'buffer_level_clipped_records':buffer_clip_records,'clipping_count_by_model_index':clipped_indices,'by_condition':groups,
         'complete_successful_makespan_pairs':len(complete_times),'mean_simulated_makespan_reduction':float(np.mean(complete_times)) if complete_times else None,
         'paired_efficiency_vs_baselines':paired_efficiency,
-        'efficiency_target_20_percent_supported':False,'whole_project_90_percent_claim':False,'energy_metric':None,
+        'efficiency_target_20_percent_supported':False,'whole_project_90_percent_claim':False,'energy_metric':energy,
         'independent_episode_assumption_verified':False,'physical_safety_certified':False,
         'limits':'Research buffer goal only. Topologies intentionally share the same proportional law; local C has one executor. Simulated goal time is separate from software wall time. No production/plant generalization claim.'}
 
 if __name__=='__main__':
     import argparse
     p=argparse.ArgumentParser(description=__doc__);p.add_argument('--root',type=Path,required=True)
-    p.add_argument('--source-root',type=Path);p.add_argument('--output',type=Path,required=True);a=p.parse_args()
-    result=audit(a.root,a.source_root)
+    p.add_argument('--source-root',type=Path);p.add_argument('--output',type=Path,required=True)
+    p.add_argument('--power-records', type=Path, help='Source-bound native-step average power in kW');a=p.parse_args()
+    result=audit(a.root,a.source_root,power_records=a.power_records)
     with a.output.open('x') as stream:stream.write(json.dumps(result,indent=2,allow_nan=False)+'\n')
     print(json.dumps({k:result[k] for k in ('started_runs','successful_runs','raw_step_calls','paired_groups','mean_simulated_makespan_reduction')}))

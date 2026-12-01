@@ -5,9 +5,9 @@ import json
 import time
 from pathlib import Path
 
-from l3_system.agents.monitoring_agent import MonitoringAgent
 from l3_system.execution import ExecutionAgent, MAbAdapter
 from l3_system.execution.controllers import BufferLevelPID
+from l3_system.integration import build_monitor
 from l3_system.mab_joint_runtime import MAbJointOrchestrator
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -34,7 +34,7 @@ def main():
         initial_height = float(adapter.get_observation()[17] * adapter._xscale[17])
         heights.append(initial_height)
         executor = ExecutionAgent(adapter, log_path=output / "B_events.jsonl")
-        monitor = MonitoringAgent(adapter.action_space, adapter.observation_space)
+        monitor = build_monitor(adapter)
         policy = BufferLevelPID(adapter, controller)
         orchestrator = MAbJointOrchestrator(
             executor=executor,
@@ -51,7 +51,8 @@ def main():
             cycle_results.append(cycle)
             if not cycle["summary"]["success"]:
                 break
-            height = float(adapter.get_observation()[17] * adapter._xscale[17])
+            raw = cycle["B_D_gateway_record"]["execution_result"]["raw_preclip_observation"]
+            height = float(raw[17] * adapter._xscale[17])
             heights.append(height)
             if lower <= height <= upper:
                 consecutive_in_range += 1
@@ -68,13 +69,14 @@ def main():
         all_roles = bool(cycle_results) and all(
             row["summary"]["supervisory_roles_exercised"] == ["A", "C", "B", "D"]
             and row["summary"]["D_review_completed"]
+            and row["D_post_step_review"]["approved"]
             and row["summary"]["C_feedback_receipts"] == 3
             and row["summary"]["C_locks_released"]
             for row in cycle_results
         )
         result = {
             "summary": {
-                "success": bool(goal_achieved and all_cycles_successful and all_roles
+                "success": bool(goal_achieved and all_cycles_successful and all_roles and elapsed <= 90.0
                                 and adapter.step_calls == len(cycle_results)),
                 "goal_achieved": goal_achieved,
                 "goal_range_dm": [lower, upper],

@@ -744,12 +744,13 @@ class LocalMessageClient(_MessageClientBase):
 
 
 class ZmqMessageBroker:
-    """ROUTER broker hosted by one thread; four agent roles connect as processes."""
+    """ROUTER broker hosted by one thread, with optional process-local endpoints."""
 
-    def __init__(self, *, core=None, timeout_ms=100, max_frame=MAX_FRAME):
+    def __init__(self, *, core=None, timeout_ms=100, max_frame=MAX_FRAME, context=None):
         self.core = core or MessageRouterCore(max_frame=max_frame)
         self.timeout_ms = timeout_ms
         self.max_frame = max_frame
+        self.context = context
         self.address = None
         self.error = None
         self._stop = threading.Event()
@@ -769,7 +770,9 @@ class ZmqMessageBroker:
 
     def _serve(self):
         try:
-            with ZmqRouterEndpoint(timeout_ms=self.timeout_ms, max_frame=self.max_frame) as endpoint:
+            inproc_address = f"inproc://l3-agent-broker-{uuid4().hex}" if self.context is not None else None
+            with ZmqRouterEndpoint(timeout_ms=self.timeout_ms, max_frame=self.max_frame,
+                                   context=self.context, inproc_address=inproc_address) as endpoint:
                 self.address = endpoint.address
                 self._ready.set()
                 while not self._stop.is_set():
@@ -803,7 +806,7 @@ class ZmqMessageBroker:
 class ZmqMessageClient(_MessageClientBase):
     """DEALER client with request-ID retries and application-level deduplication."""
 
-    def __init__(self, role, address, *, timeout_ms=1000, max_frame=MAX_FRAME, max_retries=1):
+    def __init__(self, role, address, *, timeout_ms=1000, max_frame=MAX_FRAME, max_retries=1, context=None):
         super().__init__(role)
         if type(max_retries) is not int or max_retries < 0 or max_retries > 5:
             raise ValueError("max_retries must be between 0 and 5")
@@ -811,12 +814,14 @@ class ZmqMessageClient(_MessageClientBase):
         self.timeout_ms = timeout_ms
         self.max_frame = max_frame
         self.max_retries = max_retries
+        self.context = context
         self.identity = f"{self.role}:{uuid4().hex}".encode("ascii")
         self.endpoint = ZmqDealerEndpoint(
             address=address,
             identity=self.identity,
             timeout_ms=timeout_ms,
             max_frame=max_frame,
+            context=context,
         )
 
     def _reconnect(self):
@@ -829,6 +834,7 @@ class ZmqMessageClient(_MessageClientBase):
             identity=self.identity,
             timeout_ms=self.timeout_ms,
             max_frame=self.max_frame,
+            context=self.context,
         )
 
     def _heartbeat_pump_main(self, interval_seconds):
@@ -841,6 +847,7 @@ class ZmqMessageClient(_MessageClientBase):
                 identity=identity,
                 timeout_ms=min(self.timeout_ms, 500),
                 max_frame=self.max_frame,
+                context=self.context,
             )
 
         try:

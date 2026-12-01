@@ -104,11 +104,40 @@ jobs:
           python -m experiments.verify_joint_gateway --output outputs/mab-joint-gateway
           python -m experiments.verify_message_bus_gateway --output outputs/message-bus-gateway
           python -m experiments.verify_mab_cnp_orchestration --output outputs/mab-cnp-orchestration
+          python -m experiments.verify_mab_cnp_failover --output outputs/mab-cnp-failover
       - uses: actions/upload-artifact@v4
         if: always()
         with:
           name: b03-b04-mab-control-evidence
           path: outputs/
+          if-no-files-found: ignore
+
+  runtime-image:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build the locked SMPL runtime image
+        run: docker build --build-arg "L3_REVISION=$GITHUB_SHA" --tag "l3-runtime:$GITHUB_SHA" .
+      - name: Verify both native environments in the image
+        run: |
+          set -euo pipefail
+          mkdir -p outputs/runtime-image
+          image="l3-runtime:$GITHUB_SHA"
+          docker run --rm --network none "$image" --scenario inspect > outputs/runtime-image/atropine.log 2>&1
+          docker run --rm --network none "$image" --environment MAbEnvGym --transport zmq \
+            --goal-spec /opt/l3/configs/goals/mab_public_buffer_goal.json \
+            --goal-registry /opt/l3/configs/goals/mab_public_buffer_registry.json \
+            --controller buffer-p --goal-timeout 90 > outputs/runtime-image/mab.log 2>&1
+          docker image inspect --format '{{.Id}}' "$image" > outputs/runtime-image/image-id.txt
+          docker save "$image" | gzip -1 > outputs/runtime-image/l3-runtime.tar.gz
+          cd outputs/runtime-image
+          sha256sum l3-runtime.tar.gz > SHA256SUMS
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: smpl-runtime-image
+          path: outputs/runtime-image/
           if-no-files-found: ignore
 
   fusion-cpu:

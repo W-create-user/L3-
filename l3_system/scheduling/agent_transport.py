@@ -58,6 +58,7 @@ class AgentMessageTransport:
         )
         self.broker = None
         self.clients = {}
+        self._zmq_context = None
 
         try:
             if backend == "local":
@@ -66,17 +67,23 @@ class AgentMessageTransport:
                     for role in sorted(AGENT_ROLES)
                 }
             else:
+                try:
+                    import zmq
+                except ImportError as error:
+                    raise MessageBusError("pyzmq is required for the ZeroMQ backend") from error
+                # All A05 roles run in this process. Shared-context ROUTER/DEALER
+                # sockets provide ZeroMQ without opening an OS network listener.
+                self._zmq_context = zmq.Context(io_threads=0)
                 self.broker = ZmqMessageBroker(
                     core=self.core,
                     timeout_ms=min(timeout_ms, 250),
+                    context=self._zmq_context,
                 )
                 address = self.broker.start()
-                self.clients = {
-                    role: ZmqMessageClient(
-                        role, address, timeout_ms=timeout_ms, max_retries=1
+                for role in sorted(AGENT_ROLES):
+                    self.clients[role] = ZmqMessageClient(
+                        role, address, timeout_ms=timeout_ms, max_retries=1, context=self._zmq_context,
                     )
-                    for role in sorted(AGENT_ROLES)
-                }
 
             for role in sorted(AGENT_ROLES):
                 response = self.clients[role].register()
@@ -179,6 +186,8 @@ class AgentMessageTransport:
             "correlation_id": correlation_id,
             "episode_id": episode_id,
             "state_version": state_version,
+            "execution_intent": execution_intent,
+            "payload": payload,
         }
         if not isinstance(message, dict) or any(
             message.get(key) != value for key, value in expected.items()
@@ -241,6 +250,9 @@ class AgentMessageTransport:
                 self.close_errors.append(
                     f"broker: {type(error).__name__}: {error}"
                 )
+        if self._zmq_context is not None and not self.close_errors:
+            self._zmq_context.term()
+            self._zmq_context = None
         self.closed = True
 
     def __enter__(self):

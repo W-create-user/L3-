@@ -30,13 +30,18 @@
 <script>
 async function refreshStatus() {
   try {
-    const response = await fetch("/status", {cache: "no-store"});
+    const response = await fetch({{ url_for('status') | tojson }}, {cache: "no-store"});
     if (!response.ok) throw new Error("status " + response.status);
     const status = await response.json();
+    if (!status.running) {
+      window.location.replace({{ url_for('dashboard') | tojson }});
+      return;
+    }
     const step = status.step_count === null ? "求解器运行中" : "第 " + status.step_count + " 步";
     document.getElementById("live-state").textContent =
       status.system_state + " · " + step + " · 消息后端 " + (status.transport_backend || "未启用") +
-      " · 活跃角色 " + ((status.transport && status.transport.active_roles) || []).join(", ");
+      " · 活跃角色 " + ((status.transport && status.transport.active_roles) || []).join(", ") +
+      " · 当前任务 " + (status.active_task_id || status.active_run_id || "等待分配");
     document.getElementById("live-events").textContent = (status.events || []).slice(-8).map(event =>
       [event.event, event.task_type || event.reason || "", event.sender && (event.sender + "→" + event.recipient),
        event.subtask_id || ""].filter(Boolean).join(" · ")

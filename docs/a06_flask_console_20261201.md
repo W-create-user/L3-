@@ -17,7 +17,7 @@ The Flask console now uses the same MultiAgentSystem runtime and can attach the 
 
 ## Transport selection
 
-The console CLI accepts --transport local or --transport zmq. Both use the A05 AgentMessageTransport adapter. ZeroMQ here means the ROUTER/DEALER message transport is enabled; the full console remains one Python process with logical A/B/C/D handlers. Independent role processes are a separate C04 test topology.
+The console CLI accepts --transport local or --transport zmq. Both use the A05 AgentMessageTransport adapter. The ZeroMQ option uses ROUTER/DEALER over the single runtime's shared inproc context. The independent C04 process test uses TCP.
 
 Example:
 

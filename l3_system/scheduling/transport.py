@@ -3,6 +3,7 @@ import ctypes as ct
 from ctypes.util import find_library
 import json
 import socket
+import sys
 
 
 MAX_FRAME = 16_384
@@ -122,14 +123,14 @@ class ZmqEndpoint:
 
 
 class ZmqRouterEndpoint:
-    """Portable ROUTER endpoint for a multi-process request/reply broker.
+    """ROUTER endpoint for a process-local or loopback request/reply broker.
 
     Each received frame is paired with the DEALER identity that sent it. The
     caller must route the response back to that identity. This avoids the
     strict send/receive state machine of REQ/REP when clients disconnect.
     """
 
-    def __init__(self, *, timeout_ms=100, max_frame=MAX_FRAME):
+    def __init__(self, *, timeout_ms=100, max_frame=MAX_FRAME, context=None, inproc_address=None):
         try:
             import zmq
         except ImportError as error:
@@ -138,17 +139,29 @@ class ZmqRouterEndpoint:
             raise ValueError("timeout_ms must be between 1 and 60000")
         if type(max_frame) is not int or not 0 < max_frame <= 1_048_576:
             raise ValueError("max_frame must be between 1 and 1048576")
+        if (context is None) != (inproc_address is None) or (
+            inproc_address is not None and (not isinstance(inproc_address, str)
+                                            or not inproc_address.startswith("inproc://"))
+        ):
+            raise ValueError("An in-process ROUTER requires a shared context and an inproc address")
+        if inproc_address is None and sys.platform == "linux":
+            try:
+                socket.if_nameindex()
+            except PermissionError as error:
+                raise TransportError("Cross-process ZeroMQ TCP requires permission to enumerate local interfaces") from error
         self.zmq = zmq
         self.max_frame = max_frame
-        self.context = zmq.Context()
-        self.socket = self.context.socket(zmq.ROUTER)
+        self.owns_context = context is None
+        self.context = zmq.Context() if self.owns_context else context
+        self.socket = None
         try:
+            self.socket = self.context.socket(zmq.ROUTER)
             self.socket.setsockopt(zmq.LINGER, 0)
             self.socket.setsockopt(zmq.RCVTIMEO, timeout_ms)
             self.socket.setsockopt(zmq.SNDTIMEO, timeout_ms)
             self.socket.setsockopt(zmq.MAXMSGSIZE, max_frame)
             self.socket.setsockopt(zmq.ROUTER_MANDATORY, 1)
-            self.socket.bind("tcp://127.0.0.1:*")
+            self.socket.bind(inproc_address or "tcp://127.0.0.1:*")
             self.address = self.socket.getsockopt(zmq.LAST_ENDPOINT).decode("ascii")
         except BaseException:
             self.close()
@@ -197,9 +210,9 @@ class ZmqRouterEndpoint:
             socket.close(linger=0)
             self.socket = None
         context = getattr(self, "context", None)
-        if context is not None:
+        if context is not None and self.owns_context:
             context.term()
-            self.context = None
+        self.context = None
 
     def __enter__(self):
         return self
@@ -211,14 +224,15 @@ class ZmqRouterEndpoint:
 class ZmqDealerEndpoint:
     """One DEALER connection with a stable per-process identity."""
 
-    def __init__(self, *, address, identity, timeout_ms=1000, max_frame=MAX_FRAME):
+    def __init__(self, *, address, identity, timeout_ms=1000, max_frame=MAX_FRAME, context=None):
         try:
             import zmq
         except ImportError as error:
             raise TransportError("pyzmq is required for ROUTER/DEALER transport") from error
-        if (not isinstance(address, str) or not address.startswith("tcp://127.0.0.1:")
+        prefix = "tcp://127.0.0.1:" if context is None else "inproc://"
+        if (not isinstance(address, str) or not address.startswith(prefix)
                 or not isinstance(identity, bytes) or not identity or len(identity) > 255):
-            raise ValueError("A loopback address and nonempty identity (<=255 bytes) are required")
+            raise ValueError("An address matching the local transport and a nonempty identity are required")
         if type(timeout_ms) is not int or not 0 < timeout_ms <= 60_000:
             raise ValueError("timeout_ms must be between 1 and 60000")
         if type(max_frame) is not int or not 0 < max_frame <= 1_048_576:
@@ -228,9 +242,11 @@ class ZmqDealerEndpoint:
         self.identity = identity
         self.timeout_ms = timeout_ms
         self.max_frame = max_frame
-        self.context = zmq.Context()
-        self.socket = self.context.socket(zmq.DEALER)
+        self.owns_context = context is None
+        self.context = zmq.Context() if self.owns_context else context
+        self.socket = None
         try:
+            self.socket = self.context.socket(zmq.DEALER)
             self.socket.setsockopt(zmq.LINGER, 0)
             self.socket.setsockopt(zmq.IDENTITY, identity)
             self.socket.setsockopt(zmq.RCVTIMEO, timeout_ms)
@@ -279,9 +295,9 @@ class ZmqDealerEndpoint:
             socket.close(linger=0)
             self.socket = None
         context = getattr(self, "context", None)
-        if context is not None:
+        if context is not None and self.owns_context:
             context.term()
-            self.context = None
+        self.context = None
 
     def __enter__(self):
         return self

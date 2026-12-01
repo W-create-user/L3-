@@ -13,7 +13,7 @@ For each ready HTN subtask, the integration routes:
 1. A -> C / task_announcement: the task, parent task identity, and goal are announced to the scheduler.
 2. C -> A / assignment_awarded: C returns the selected CNP award and ranked-bid evidence.
 3. C -> assigned role / task_dispatch: the awarded logical role receives its task identity and assignment.
-4. B -> D / action_candidate: B's prepared ActionRequest and its source observation are routed to D.
+4. B -> D / action_candidate: B routes the request identity, action, state version and an observation reference with shape and SHA-256. D reviews the complete B request and live observation in the same runtime.
 5. D -> B / safety_decision: D's preflight decision and the fresh pre-dispatch decision are routed back to B.
 6. B -> C / execution_feedback: after the B gateway returns, the request identity, execution status, state version, and step count are routed to C.
 7. role -> C / stage_result and C -> A / subtask_feedback: stage results and terminal scheduler feedback are returned to A. A's next task announcement is the next planning/evaluation iteration.
@@ -23,7 +23,7 @@ Each envelope carries schema_version, environment_id, task_id, subtask_id, attem
 ## Backends
 
 - local: uses the C04 LocalMessageClient against an in-process MessageRouterCore. This preserves a deterministic local regression backend.
-- zmq: uses four role-specific ZmqMessageClient DEALER connections to a ROUTER broker. In this A05 CLI integration the broker and logical role handlers are hosted by the same Python process. It is a ZeroMQ transport run, not a claim that the full SMPL execution has moved to four independent OS processes.
+- zmq: uses four role-specific DEALER connections to a ROUTER broker over a shared process-local inproc context. The separate C04 process test uses loopback TCP.
 - C04 separately tested four independent role processes and broker restart/failure semantics. Its archived cross-process gateway probe used a test adapter; the local mAb gateway probe is a separate one-step test. Do not merge those scopes into a claim of four-process real-SMPL execution.
 
 The message ACK confirms transport-envelope receipt only. It is not proof that an environment step executed. The B ExecutionAgent remains the sole owner of env.step; D's pre-dispatch review remains mandatory. The A05 transport messages use execution_intent=false because this bridge ACKs role-envelope receipt synchronously. C04's separate execution-intent/quarantine protocol remains the evidence for uncertain in-flight execution and human reconciliation.
