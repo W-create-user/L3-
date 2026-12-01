@@ -128,6 +128,8 @@ class LocalMessageBusTests(unittest.TestCase):
     def test_non_execution_delivery_lease_redelivers_with_new_attempt(self):
         self.assertEqual(send_task(self.a, message_id="lease-notice")["status"], "accepted")
         first = self.b.receive()["message"]
+        # Polling again before ACK must not surface the same in-flight delivery.
+        self.assertEqual(self.b.receive()["status"], "empty")
         self.clock.advance(0.6)
         second = self.b.receive()["message"]
         self.assertEqual(second["message_id"], first["message_id"])
@@ -143,6 +145,7 @@ class LocalMessageBusTests(unittest.TestCase):
             "accepted",
         )
         first = self.b.receive()["message"]
+        self.assertEqual(self.b.receive()["status"], "empty")
         self.clock.advance(0.6)
         self.assertEqual(self.b.receive()["status"], "empty")
         self.assertEqual(self.core.messages[first["message_id"]]["status"], "outcome_unknown")
