@@ -101,7 +101,6 @@ jobs:
           python -m experiments.verify_joint_gateway --output outputs/mab-joint-gateway
           python -m experiments.verify_message_bus_gateway --output outputs/message-bus-gateway
           python -m experiments.verify_mab_cnp_orchestration --output outputs/mab-cnp-orchestration
-          python -m experiments.verify_message_bus_gateway --output outputs/message-bus-gateway
       - uses: actions/upload-artifact@v4
         if: always()
         with:
