@@ -44,3 +44,23 @@ python -m experiments.verify_mab_cnp_orchestration --output outputs/mab-cnp-orch
 \`\`\`
 
 输出包括每一轮 A 父计划、C 的投标/授予/反馈、B/D gateway 记录、请求动作和实际执行动作，以及逐步缓冲罐液位。验收脚本最多运行配置的 horizon_steps，并要求目标区间内连续 hold_steps 个有效步；单次通过只是一组研究种子的闭环证据，不等于 30 组正式保留测试或 90% 总体成功率。若真实 step 后执行回执未知，实验必须保留未决租约并阻止自动重试。
+
+
+## 6. 实际 SMPL 运行结果（2026-12-01）
+
+GitHub Actions run \`46597228407\` 在提交 \`34183edc3b38c27818223cae92fc82015337ff36\` 上完成，五个检查 job（Python 3.11/3.12、B04 mAb control、C deliverables、CPU fusion）全部 success。原始 Actions Artifact \`b03-b04-mab-control-evidence\` 的 SHA-256 为：
+
+\`11c59e24434b80a81d7aa89250c462907a3fd2c0fa40b73e4dfd2fb0d9662e85\`
+
+本次使用 seed 1610、初始缓冲罐液位偏差 +0.30 dm。A/C/B/D 联合链在 3 个仿真步中分别完成 3 次 A 规划、9 次 C 组件授予、9 条 C 终态回执、3 次 B 唯一环境步进和 3 次 D 审核。每轮 C 锁均释放，未触发接管。
+
+液位轨迹（物理投影 dm）：
+
+- 初始：15.2999997
+- 第 1 步：15.0428067
+- 第 2 步：15.0035604
+- 第 3 步：14.9975999
+
+目标区间为 [14.95, 15.05] dm，连续保持要求为 3 步；本次单一研究种子达到该判据，最终误差约 -0.0024001 dm，墙钟时间约 0.628 s。该结果证明这套 A 规划—C CNP/租约—B 联合执行—D 审核链能够在 mAb 缓冲罐单变量任务中完成一次 3 步保持试验。
+
+**结果边界：** 这不是 30 个正式保留种子的统计结果，不能据此宣称项目 90% 总成功率已达标。上游仍使用 SMPL 稳态参考，捕获柱仍保持 no-switch=0；每个过程单元只有一个逻辑 worker，未验证多候选竞争优势，也未使用 ZeroMQ 多进程。C05 学习合同、MADDPG 训练、D26 学习门控、R-03 启用、产品质量、能耗和生产验收仍未完成。机器可读证据位于 \`evidence/mab_cnp_orchestration_20261201/summary.json\`。
