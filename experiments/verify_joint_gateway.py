@@ -28,6 +28,18 @@ def main():
             context=gateway.begin('valid');fill(context);result=gateway.finish('valid');records.append(result)
             require(result['success'] and adapter.step_calls==1,'Full joint action failed')
             require(gateway.finish('valid')==result and adapter.step_calls==1,'Double finish repeated model step');checks['one_step_after_out_of_order_components']=True
+            context=gateway.begin('fractional_switch')
+            try:
+                gateway.submit('fractional_switch','capture',[0.5],state_version=context['state_version'],
+                               episode_id=context['episode_id'],coordinate=context['coordinate'])
+            except ValueError:
+                pass
+            else:
+                raise RuntimeError('Fractional capture switch command was accepted')
+            result=gateway.finish('fractional_switch');records.append(result)
+            require(result['status']=='invalid_component' and adapter.step_calls==1,
+                    'Invalid discrete switch command caused a model step')
+            checks['fractional_capture_switch_rejected_no_step']=True
             context=gateway.begin('missing',timeout_seconds=1)
             gateway.submit('missing','buffer',[float(adapter._env.steady_actions[7])],state_version=context['state_version'],episode_id=context['episode_id'],coordinate=context['coordinate'])
             tick[0]=2;result=gateway.finish('missing');records.append(result)
