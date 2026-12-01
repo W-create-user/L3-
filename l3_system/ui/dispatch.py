@@ -6,6 +6,7 @@ from threading import Event, current_thread, main_thread
 class WorkReceipt:
     def __init__(self):
         self.done = Event()
+        self.error = None
 
     def join(self, timeout=None):
         self.done.wait(timeout)
@@ -32,6 +33,9 @@ class MainThreadDispatcher:
             return False
         try:
             work()
+        except Exception as exc:
+            # The console records the failure and enters takeover.
+            receipt.error = exc
         finally:
             receipt.done.set()
             self.queue.task_done()

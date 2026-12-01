@@ -66,3 +66,20 @@ python main.py --goal "检查当前仿真状态" --llm-intent --scenario inspect
 ## 本轮验收
 
 新增测试覆盖：合法结构、DecisionAgent 二次校验、澄清请求、未知任务、额外动作字段、非空工艺约束、非法优先级、非法响应、缺少配置、TLS 限制、上下文长度、非有限数值，以及从 LLM 结构化意图到 A/C/D/B 仿真主链的调用边界。
+
+## 本地大模型控制台
+
+启用 `--llm-intent` 后，先在「下达控制任务」输入自然语言，再检查任务预览并确认运行。预览与当前状态版本绑定，仅可确认一次。只读检查推进 0 步。mAb 的控制请求使用预先配置的 GoalSpec、液位控制器和监管规则，模型输出只负责选择任务类型。模型不能把控制目标改成自然语言里指定的数值。
+
+本次用 Ollama 的 CPU 本地模型 `qwen2.5:1.5b` 验证。先启动 Ollama 并执行 `ollama pull qwen2.5:1.5b`。以下 PowerShell 命令从仓库根目录执行。mAb 依赖按 README 安装。
+
+```powershell
+$env:L3_LLM_BASE_URL = "http://127.0.0.1:11434/v1"
+$env:L3_LLM_MODEL = "qwen2.5:1.5b"
+$env:L3_LLM_API_KEY = "ollama"
+python -m l3_system.ui.app --llm-intent --environment MAbEnvGym --controller buffer-p --goal-spec configs/goals/mab_public_buffer_goal.json --goal-registry configs/goals/mab_public_buffer_registry.json --output-dir outputs/llm-web
+```
+
+浏览器访问 http://127.0.0.1:5000/。使用 Atropine 时，省略环境、控制器、GoalSpec 和 registry 参数。复验证据的命令为 `python -m experiments.verify_llm_console --output outputs/llm-verify-new`。
+
+本地模型的 `ollama` 是回环接口占位值，不能用于外部接口认证。公开浏览器网站继续使用固定模板进行仿真，其浏览器运行环境与本地 Ollama 服务各自独立。真实测试覆盖两个环境中的只读与控制路径，仍需单独评估歧义、越权提示、多轮对话与泛化。mAb 组件 CNP、MADDPG 和项目 90%／20% 指标各有独立验收范围。

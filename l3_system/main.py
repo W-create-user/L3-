@@ -70,7 +70,7 @@ def _default_action_generator(observation, action_space, attempt=0):
 
 def run_control_cycle(*, goal, executor, monitor, executor_id=EXECUTOR_ID,
                       scheduler=None, decision=None, action_generator=None, event_path=None,
-                      goal_cycle=None, bid_provider=None, llm_parser=None):
+                      goal_cycle=None, bid_provider=None, llm_parser=None, stop_requested=None):
     """Run one HTN chain. Every awarded stage returns terminal feedback to C.
 
     B owns pending ActionRequests and invalidates them on use/reset. D reviews
@@ -159,6 +159,8 @@ def run_control_cycle(*, goal, executor, monitor, executor_id=EXECUTOR_ID,
             assert_winner(assignment, OWNER_BY_TASK[name])
             if assignment["task_id"] != parent["task_id"] or assignment["subtask_id"] != sid:
                 raise ValueError("Assignment identity mismatch")
+            if stop_requested is not None and stop_requested():
+                raise GoalInterrupted("operator_requested_pause")
             if goal_cycle is not None:
                 if name == "execute_approved_action":
                     goal_cycle.facts["resource_available"] = True
@@ -209,6 +211,8 @@ def run_control_cycle(*, goal, executor, monitor, executor_id=EXECUTOR_ID,
                 # Fresh synchronous review is bound to the original pending request.
                 final_review = checker(copy.deepcopy(request), executor.get_observation())
                 review = final_review
+                if stop_requested is not None and stop_requested():
+                    raise GoalInterrupted("operator_requested_pause")
                 if goal_cycle is not None:
                     goal_cycle.require_dispatch()
                 dispatch_started = final_review["decision"] == "pass"

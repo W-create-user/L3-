@@ -17,18 +17,20 @@ from .operator_session import OperatorSession
 
 
 def create_app(system, *, environment, goal=None, registry=None, separate_confirmation=False,
-               controller='reference', background=False, background_submit=None):
+               controller='reference', background=False, background_submit=None, llm_parser=None):
     """The CLI opts into two-step recovery; existing D HTTP harnesses retain their contract."""
     app = Flask(__name__)
+    app.config['MAX_CONTENT_LENGTH'] = 65536
     app.config["TRUSTED_HOSTS"] = ["localhost", "127.0.0.1"]
     session = OperatorSession(system, environment, goal, registry, separate_confirmation=separate_confirmation,
-                              controller=controller)
+                              controller=controller, llm_parser=llm_parser)
     if background and getattr(session.adapter, 'requires_main_thread', False) and background_submit is None:
         raise ValueError('This native solver requires a main-thread background dispatcher')
     lock = Lock()
     revision = 0
     token = token_urlsafe(32)
     job = {'running': False, 'pause': None, 'error': None, 'thread': None}
+    planning_feedback = None
     app.extensions['l3_background'] = job
 
     def stop_requested():
@@ -120,13 +122,15 @@ def create_app(system, *, environment, goal=None, registry=None, separate_confir
                 controller=session.controller,
                 r03_enabled=bool(getattr(getattr(system.monitor, 'process_rules', None), 'enabled', False)),
                 numeric_result=session.last_goal_result["summary"] if session.last_goal_result else None,
-                worker_error=job['error'],
+                worker_error=job['error'], llm_enabled=llm_parser is not None,
+                proposal=session.proposal if session.proposal and session.proposal['binding'] == session.confirmation_key() else None,
+                planning_feedback=planning_feedback,
             )
 
     @app.post("/<operation>")
     def operate(operation):
-        nonlocal revision
-        if operation not in {"cycle", "pause", "confirm", "revise", "resume"}:
+        nonlocal revision, planning_feedback
+        if operation not in {"cycle", "pause", "confirm", "revise", "resume", "plan"}:
             abort(404)
         if not compare_digest(request.form.get("token", "").encode(), token.encode()):
             abort(403)
@@ -136,6 +140,8 @@ def create_app(system, *, environment, goal=None, registry=None, separate_confir
             revision += 1
             operator, reason = request.form.get("operator"), request.form.get("reason")
             try:
+                if operation == 'cycle' and llm_parser is not None and not job['running']:
+                    session.require_current_plan()
                 if job['running']:
                     if operation != 'pause':
                         raise RuntimeError('A simulation is running; request pause and wait for its receipt')
@@ -144,17 +150,29 @@ def create_app(system, *, environment, goal=None, registry=None, separate_confir
                         raise RuntimeError('A pause request is already pending')
                     command = {'operator': operator, 'reason': reason,
                                'requested_at': datetime.now(timezone.utc).isoformat()}
-                    # Separate command journal: do not mutate the worker's state
-                    # machine or share its event stream from an HTTP thread.
+                    job['pause'] = command
                     if system.event_path is not None:
                         journal = system.event_path.with_name('operator_commands.jsonl')
-                        journal.parent.mkdir(parents=True, exist_ok=True)
-                        with journal.open('a', encoding='utf-8') as stream:
-                            stream.write(json.dumps({'event': 'pause_requested', **command},
-                                                    ensure_ascii=False) + '\n')
-                            stream.flush()
-                            os.fsync(stream.fileno())
-                    job['pause'] = command
+                        try:
+                            journal.parent.mkdir(parents=True, exist_ok=True)
+                            with journal.open('a', encoding='utf-8') as stream:
+                                stream.write(json.dumps({'event': 'pause_requested', **command},
+                                                        ensure_ascii=False) + '\n')
+                                stream.flush()
+                                os.fsync(stream.fileno())
+                        except OSError as exc:
+                            command['journal_error'] = type(exc).__name__
+                            job['error'] = type(exc).__name__
+                            abort(503, 'Pause requested. Audit storage failed.')
+                elif operation == 'plan':
+                    from l3_system.planning.llm_goal_parser import LLMClarificationRequired, LLMRequestError
+                    planning_feedback = None
+                    try:
+                        session.plan(request.form.get('task_description', ''))
+                    except LLMClarificationRequired as exc:
+                        planning_feedback = exc.question
+                    except (LLMRequestError, ValueError) as exc:
+                        planning_feedback = str(exc)
                 elif operation == 'cycle' and background:
                     if system.state != 'autonomous':
                         raise RuntimeError('Human confirmation is required before another cycle')
@@ -205,7 +223,12 @@ def main():
     parser.add_argument("--controller", choices=("reference", "buffer-p"), default="reference")
     parser.add_argument("--process-rules", type=Path)
     parser.add_argument("--allow-experimental-rules", action="store_true")
+    parser.add_argument("--llm-intent", action="store_true")
     args = parser.parse_args()
+    llm_parser = None
+    if args.llm_intent:
+        from l3_system.planning.llm_goal_parser import LLMGoalParser
+        llm_parser = LLMGoalParser()
     if (args.goal_spec is None) != (args.goal_registry is None):
         parser.error("--goal-spec and --goal-registry must be supplied together")
     goal = json.loads(args.goal_spec.read_text(encoding="utf-8")) if args.goal_spec else None
@@ -226,7 +249,7 @@ def main():
         dispatcher = MainThreadDispatcher()
         app = create_app(system, environment=args.environment, goal=goal, registry=registry,
                          separate_confirmation=True, controller=args.controller, background=True,
-                         background_submit=dispatcher.submit)
+                         background_submit=dispatcher.submit, llm_parser=llm_parser)
         server = make_server('127.0.0.1', args.port, app, threaded=True)
         http_thread = Thread(target=server.serve_forever, name='l3-http', daemon=True)
         http_thread.start()
