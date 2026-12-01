@@ -18,6 +18,10 @@ class A05AgentMessageLifecycleTests(unittest.TestCase):
         self.addCleanup(self.temp.cleanup)
         self.root = Path(self.temp.name)
         self.adapter = FakeAdapter()
+        self.adapter.metadata = {
+            "environment_id": "A05TestFixtureEnv",
+            "episode_id": "a05-test-episode",
+        }
         self.executor = ExecutionAgent(
             self.adapter, log_path=self.root / "B_events.jsonl"
         )
@@ -72,6 +76,12 @@ class A05AgentMessageLifecycleTests(unittest.TestCase):
             {summary["task_id"]},
         )
         self.assertTrue(all(item["message_id"] for item in transport.trace))
+        self.assertTrue(all(
+            item["schema_version"] == "L3-AgentMessage/1.0"
+            and item["environment_id"] == "A05TestFixtureEnv"
+            and item["episode_id"] == "a05-test-episode"
+            for item in transport.trace
+        ))
 
         saved = [
             json.loads(line)
