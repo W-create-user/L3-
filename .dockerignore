@@ -1,0 +1,17 @@
+**
+!Dockerfile
+!requirements-lock.txt
+!experiments/
+!experiments/__init__.py
+!experiments/setup_a_mab.py
+!main.py
+!l3_system/
+!l3_system/**
+!configs/
+!configs/**
+!vendor/
+!vendor/smpl/
+!vendor/smpl/**
+**/__pycache__/
+**/*.pyc
+l3_system/tests/
