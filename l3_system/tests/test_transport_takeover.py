@@ -43,6 +43,7 @@ class TransportTakeoverBridgeTests(unittest.TestCase):
     def setUp(self):
         self.clock = ManualClock()
         self.router = MessageRouterCore(
+            roles=("A", "B"),
             heartbeat_timeout_seconds=2.0,
             clock=self.clock.monotonic,
             wall_clock=self.clock.time,
@@ -54,13 +55,27 @@ class TransportTakeoverBridgeTests(unittest.TestCase):
             "session_id": None,
         })
         self.assertEqual(self.client_session["status"], "registered")
+        self.a_session = self.router.handle({
+            "request_id": "register-A",
+            "operation": "register",
+            "role": "A",
+            "session_id": None,
+        })
+        self.assertEqual(self.a_session["status"], "registered")
         self.system = MultiAgentSystem(
             executor=FakeExecutor(),
             monitor=FakeMonitor(),
         )
 
     def test_agent_loss_latches_runtime_and_blocks_next_cycle(self):
-        self.clock.advance(2.1)
+        self.clock.advance(1.5)
+        self.router.handle({
+            "request_id": "heartbeat-A",
+            "operation": "heartbeat",
+            "role": "A",
+            "session_id": self.a_session["session_id"],
+        })
+        self.clock.advance(0.6)
         self.router.sweep()
         result = self.system.consume_transport_events(self.router)
         self.assertEqual(result["events_consumed"], 1)
@@ -81,9 +96,23 @@ class TransportTakeoverBridgeTests(unittest.TestCase):
         self.assertEqual(self.system.state, "takeover_requested")
 
     def test_human_resume_clears_router_latch_only_after_runtime_checks(self):
-        self.clock.advance(2.1)
+        self.clock.advance(1.5)
+        self.router.handle({
+            "request_id": "heartbeat-A",
+            "operation": "heartbeat",
+            "role": "A",
+            "session_id": self.a_session["session_id"],
+        })
+        self.clock.advance(0.6)
         self.router.sweep()
         self.system.consume_transport_events(self.router)
+        restarted = self.router.handle({
+            "request_id": "register-B-restart",
+            "operation": "register",
+            "role": "B",
+            "session_id": None,
+        })
+        self.assertEqual(restarted["status"], "registered")
         result = self.system.resume(
             operator="test-operator",
             reason="verified process restart and reconciled outstanding work",
