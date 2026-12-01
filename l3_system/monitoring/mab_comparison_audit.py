@@ -5,6 +5,11 @@ import numpy as np
 
 ARMS=('traditional_controller','single_agent','four_agent')
 
+
+def _finite_number(value):
+    return type(value) in (int, float) and math.isfinite(value)
+
+
 def audit(root,source_root=None):
     root=Path(root);plan=json.loads((root/'frozen_plan.json').read_text())
     report=json.loads((root/'summary.json').read_text())
@@ -13,6 +18,13 @@ def audit(root,source_root=None):
     if report['pilot'] or len(plan['runs'])!=90:raise ValueError('full 90-run frozen comparison required')
     if hashlib.sha256((root/'frozen_plan.json').read_bytes()).hexdigest()!=report['plan_sha256']:
         raise ValueError('frozen plan changed')
+    frozen_goal = plan.get('goal')
+    if frozen_goal != {'variable':'buffer_height','target_dm':[14.95,15.05],
+                'hold_poststeps':3,'max_steps':10,'wall_budget_seconds':90}:
+        raise ValueError('D24 requires the frozen buffer goal and run budgets')
+    sampling_period = plan['controller'].get('sampling_period_min')
+    if not _finite_number(sampling_period) or sampling_period != 60.0:
+        raise ValueError('D24 requires the pinned 60-minute sampling period')
     expected={r['run_id']:r for r in plan['runs']};rows=report['runs']
     if len(expected)!=90 or len(rows)!=90 or set(expected)!={r['run_id'] for r in rows}:
         raise ValueError('missing or duplicate planned runs')
@@ -32,6 +44,19 @@ def audit(root,source_root=None):
         spec=expected[r['run_id']]
         if any(r[k]!=spec[k] for k in ('pair_id','condition','seed','arm','initial_buffer_offset_dm')):
             raise ValueError('run conditions differ from plan')
+        if (type(r['started']) is not bool or type(r['success']) is not bool
+                or type(r['step_calls']) is not int or r['step_calls'] < 0
+                or not _finite_number(r['wall_seconds']) or r['wall_seconds'] < 0):
+            raise ValueError('invalid run status, step count or wall time')
+        if r['success'] and (not r['started'] or not 1 <= r['step_calls'] <= frozen_goal['max_steps']
+                             or r['wall_seconds'] > frozen_goal['wall_budget_seconds']):
+            raise ValueError('success requires a started run within both budgets')
+        claimed_time = r['simulated_makespan_min']
+        if r['success']:
+            if not _finite_number(claimed_time) or claimed_time != r['step_calls'] * sampling_period:
+                raise ValueError('claimed makespan does not match SMPL step count and sampling period')
+        elif claimed_time is not None:
+            raise ValueError('failed run cannot contribute a successful makespan')
         folder=root/r['run_id'];steps=json.loads((folder/'steps.json').read_text()) if r['started'] else []
         if len(steps)!=r['step_calls']:raise ValueError('raw step denominator changed')
         streak=0;earliest=None;bad=0;action_list=[];previous_version=None
@@ -61,6 +86,7 @@ def audit(root,source_root=None):
         reviewed.append(record);pairs.setdefault(r['pair_id'],{})[r['arm']]=record
     if len(pairs)!=30 or any(set(v)!=set(ARMS) for v in pairs.values()):raise ValueError('incomplete matched arm sets')
     unique=set();same_actions=0;complete_times=[]
+    baseline_times = {arm: [] for arm in ARMS if arm != 'four_agent'}
     for pair in pairs.values():
         hashes={r.get('initial_internal_state_sha256') for r in pair.values()}
         if len(hashes)!=1 or None in hashes:raise ValueError('unmatched initial internal states')
@@ -69,6 +95,16 @@ def audit(root,source_root=None):
         b=pair['traditional_controller'];c=pair['four_agent']
         if b['success'] and c['success']:
             complete_times.append((b['simulated_makespan_min']-c['simulated_makespan_min'])/b['simulated_makespan_min'])
+        for arm, paired_times in baseline_times.items():
+            baseline = pair[arm]
+            if baseline['success'] and c['success']:
+                paired_times.append((baseline['simulated_makespan_min'], c['simulated_makespan_min']))
+    paired_efficiency = {
+        arm: {'paired_successes': len(times),
+              'ratio_of_means_reduction': (1.0 - sum(candidate for _, candidate in times)
+                                            / sum(baseline for baseline, _ in times)) if times else None}
+        for arm, times in baseline_times.items()
+    }
     groups={}
     for condition in ('nominal','sensor_fault','process_disturbance'):
         groups[condition]={}
@@ -86,6 +122,7 @@ def audit(root,source_root=None):
         'raw_buffer_model_violations':violations,'records_with_any_model_clipping':clip_records,
         'buffer_level_clipped_records':buffer_clip_records,'clipping_count_by_model_index':clipped_indices,'by_condition':groups,
         'complete_successful_makespan_pairs':len(complete_times),'mean_simulated_makespan_reduction':float(np.mean(complete_times)) if complete_times else None,
+        'paired_efficiency_vs_baselines':paired_efficiency,
         'efficiency_target_20_percent_supported':False,'whole_project_90_percent_claim':False,'energy_metric':None,
         'independent_episode_assumption_verified':False,'physical_safety_certified':False,
         'limits':'Research buffer goal only. Topologies intentionally share the same proportional law; local C has one executor. Simulated goal time is separate from software wall time. No production/plant generalization claim.'}

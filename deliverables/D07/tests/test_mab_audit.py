@@ -23,7 +23,10 @@ class MAbAuditTests(unittest.TestCase):
                         state_version=i+1,success=True,info={'clipped_indices':[19]}) for i in range(1,4)])
                     if arm=='four_agent':write(folder/'A_goal_result.json',{'goal_spec':{'allowed_actions':
                         {f'model_action_{i}':{'range':{'lower':-1.,'upper':1.}} for i in range(9)}}})
-        write(self.root/'frozen_plan.json',{'schema_version':'D07MAbPaired/1.0','runs':specs,'source_sha256':{}})
+        write(self.root/'frozen_plan.json',{'schema_version':'D07MAbPaired/1.0','runs':specs,'source_sha256':{},
+            'goal':{'variable':'buffer_height','target_dm':[14.95,15.05],
+                    'hold_poststeps':3,'max_steps':10,'wall_budget_seconds':90},
+            'controller':{'sampling_period_min':60.}})
         self.report={'schema_version':'D24MAbSystemComparison/1.0','pilot':False,
             'plan_sha256':hashlib.sha256((self.root/'frozen_plan.json').read_bytes()).hexdigest(),'runs':rows}
         write(self.root/'summary.json',self.report)
@@ -50,6 +53,15 @@ class MAbAuditTests(unittest.TestCase):
         with self.assertRaises(ValueError):audit(self.root)
         steps[0]['action'][0]=0.;steps[1]['state_version']+=2;write(folder/'steps.json',steps)
         with self.assertRaises(ValueError):audit(self.root)
+    def test_incorrect_simulated_time_and_over_budget_success_are_rejected(self):
+        row=self.report['runs'][0]
+        for field,value in [('simulated_makespan_min',60.), ('wall_seconds',90.001),
+                            ('wall_seconds',-1.), ('started',False)]:
+            original=row[field]
+            row[field]=value;write(self.root/'summary.json',self.report)
+            with self.subTest(field=field,value=value),self.assertRaises(ValueError):
+                audit(self.root)
+            row[field]=original
     def test_initial_state_mismatch_is_rejected(self):
         self.report['runs'][0]['initial_internal_state_sha256']='0'*64;write(self.root/'summary.json',self.report)
         with self.assertRaises(ValueError):audit(self.root)

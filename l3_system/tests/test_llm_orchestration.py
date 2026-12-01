@@ -1,5 +1,6 @@
 import tempfile
 import unittest
+from unittest.mock import patch
 from pathlib import Path
 
 from l3_system.agents.monitoring_agent import MonitoringAgent
@@ -54,6 +55,21 @@ class LLMOrchestrationTests(unittest.TestCase):
             events = [event for event in result["events"] if event["event"] == "llm_intent_structured"]
             self.assertEqual(len(events), 1)
             self.assertEqual(events[0]["reasoning_receipt"]["request_id"], "test-request")
+
+    def test_native_inspect_cannot_dispatch_model_control_task(self):
+        from l3_system.main import run_live
+
+        class WrongTask(FakeIntentParser):
+            def parse(self, *args, **kwargs):
+                task = super().parse(*args, **kwargs)
+                return {**task, 'task_type': 'control_cycle'}
+
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / 'inspect'
+            with patch('l3_system.planning.llm_goal_parser.LLMGoalParser', return_value=WrongTask()):
+                with self.assertRaisesRegex(ValueError, 'permitted'):
+                    run_live(scenario='inspect', llm_intent=True, output_dir=path)
+            self.assertNotIn('"event": "execution_result"', (path / 'B_events.jsonl').read_text())
 
 
 if __name__ == "__main__":

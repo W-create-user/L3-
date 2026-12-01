@@ -41,6 +41,23 @@ class LLMClarificationRequired(ValueError):
         super().__init__(question)
 
 
+def _unique_object(pairs):
+    result = {}
+    for key, value in pairs:
+        if key in result:
+            raise ValueError("Duplicate JSON field")
+        result[key] = value
+    return result
+
+
+def _invalid_constant(value):
+    raise ValueError("Non-finite JSON literal")
+
+
+def _load_json(text):
+    return json.loads(text, object_pairs_hook=_unique_object, parse_constant=_invalid_constant)
+
+
 def _nonempty(value, label):
     if not isinstance(value, str) or not value.strip():
         raise ValueError(f"{label} must be a nonempty string")
@@ -204,17 +221,26 @@ class LLMGoalParser:
         if len(raw) > MAX_RESPONSE_BYTES:
             raise LLMRequestError("LLM response exceeded the configured size limit")
         try:
-            outer = json.loads(raw.decode("utf-8"))
-            content = outer["choices"][0]["message"]["content"]
-            if not isinstance(content, str):
-                raise ValueError("message content must be text")
-            result = json.loads(content)
-        except (UnicodeDecodeError, json.JSONDecodeError, KeyError, IndexError, TypeError, ValueError):
+            outer = _load_json(raw.decode("utf-8"))
+            choices = outer["choices"]
+            if not isinstance(choices, list) or len(choices) != 1:
+                raise ValueError("Expected exactly one model choice")
+            choice = choices[0]
+            message = choice["message"]
+            content = message["content"]
+            if (choice.get("finish_reason") not in (None, "stop")
+                    or message.get("tool_calls") or message.get("function_call")
+                    or message.get("refusal") or not isinstance(content, str)):
+                raise ValueError("Expected a complete text-only model response")
+            result = _load_json(content)
+        except (KeyError, TypeError, ValueError, RecursionError):
             raise LLMRequestError("LLM response was not a valid Chat Completions JSON object") from None
         if not isinstance(result, dict) or set(result) != ENVELOPE_FIELDS:
             raise LLMRequestError("LLM response envelope does not match the required schema")
         if result["status"] == "clarification_required":
-            question = _nonempty(result["clarification_question"], "clarification_question")
+            question = result["clarification_question"]
+            if not isinstance(question, str) or not question.strip() or len(question) > 500:
+                raise LLMRequestError("LLM clarification must be nonempty and bounded")
             if result["task"] is not None:
                 raise LLMRequestError("clarification response must not include a task")
             self.last_receipt = {
@@ -227,7 +253,7 @@ class LLMGoalParser:
                 "status": "clarification_required",
                 "created_at": datetime.now(timezone.utc).isoformat(),
             }
-            raise LLMClarificationRequired(question)
+            raise LLMClarificationRequired(question.strip())
         if result["status"] != "ready" or result["clarification_question"] is not None:
             raise LLMRequestError("LLM returned an unsupported planning status")
         try:

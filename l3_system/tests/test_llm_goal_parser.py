@@ -97,6 +97,20 @@ class LLMGoalParserTests(unittest.TestCase):
         with self.assertRaises(LLMRequestError):
             parser.parse("检查状态", supported_task_types=("inspect_state",))
 
+    def test_ambiguous_or_incomplete_provider_output_cannot_create_plan(self):
+        text = json.dumps(self.result)
+        for content, finish_reason in (
+            (text.replace('"status": "ready"', '"status": "ready", "status": "ready"'), "stop"),
+            (text.replace('"priority": 3', '"priority": NaN'), "stop"),
+            (text, "length"),
+        ):
+            body = json.dumps({"choices": [{"finish_reason": finish_reason,
+                                           "message": {"content": content}}]}).encode()
+            parser, _ = self.parser(body=body)
+            with self.subTest(content=content, reason=finish_reason), self.assertRaises(LLMRequestError):
+                parser.parse("检查状态", supported_task_types=("inspect_state",))
+            self.assertIsNone(parser.last_receipt)
+
     def test_configuration_requires_explicit_endpoint_model_and_key(self):
         with self.assertRaises(LLMConfigurationError):
             LLMGoalParser(base_url="http://example.com/v1", model="m", api_key="k")

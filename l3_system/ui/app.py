@@ -29,7 +29,7 @@ def create_app(system, *, environment, goal=None, registry=None, separate_confir
     lock = Lock()
     revision = 0
     token = token_urlsafe(32)
-    job = {'running': False, 'pause': None, 'error': None, 'thread': None}
+    job = {'running': False, 'pause': None, 'error': None, 'thread': None, 'plan_id': None}
     planning_feedback = None
     app.extensions['l3_background'] = job
 
@@ -43,7 +43,7 @@ def create_app(system, *, environment, goal=None, registry=None, separate_confir
         result = None
         history_start = len(system.history)
         try:
-            result = session.cycle(stop_requested=stop_requested)
+            result = session.cycle(stop_requested=stop_requested, plan_id=job["plan_id"])
         except BaseException as exc:
             with lock:
                 job['error'] = type(exc).__name__
@@ -139,9 +139,10 @@ def create_app(system, *, environment, goal=None, registry=None, separate_confir
                 abort(409, "This form has already been used or is out of date.")
             revision += 1
             operator, reason = request.form.get("operator"), request.form.get("reason")
+            plan_id = request.form.get("plan_id")
             try:
                 if operation == 'cycle' and llm_parser is not None and not job['running']:
-                    session.require_current_plan()
+                    session.require_current_plan(plan_id=plan_id)
                 if job['running']:
                     if operation != 'pause':
                         raise RuntimeError('A simulation is running; request pause and wait for its receipt')
@@ -168,7 +169,8 @@ def create_app(system, *, environment, goal=None, registry=None, separate_confir
                     from l3_system.planning.llm_goal_parser import LLMClarificationRequired, LLMRequestError
                     planning_feedback = None
                     try:
-                        session.plan(request.form.get('task_description', ''))
+                        session.plan(request.form.get('task_description', ''),
+                                     scope=request.form.get('task_scope', 'inspect_state'))
                     except LLMClarificationRequired as exc:
                         planning_feedback = exc.question
                     except (LLMRequestError, ValueError) as exc:
@@ -176,7 +178,7 @@ def create_app(system, *, environment, goal=None, registry=None, separate_confir
                 elif operation == 'cycle' and background:
                     if system.state != 'autonomous':
                         raise RuntimeError('Human confirmation is required before another cycle')
-                    job.update(running=True, pause=None, error=None, run_id=str(uuid4()))
+                    job.update(running=True, pause=None, error=None, run_id=str(uuid4()), plan_id=plan_id)
                     try:
                         if background_submit is not None:
                             job['thread'] = background_submit(run_background)
@@ -188,7 +190,7 @@ def create_app(system, *, environment, goal=None, registry=None, separate_confir
                         job['running'] = False
                         raise
                 elif operation == "cycle":
-                    session.cycle()
+                    session.cycle(plan_id=plan_id)
                 elif operation == "pause":
                     session.pause(operator, reason)
                 elif operation == "confirm":
