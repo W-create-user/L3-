@@ -99,6 +99,8 @@ def audit():
     ]
     if joint_confirmations or joint.get("jointly_frozen") is not True:
         block("joint_freeze_request_unconfirmed", "Joint freeze request has missing A/B/C confirmations or jointly_frozen=false")
+    if joint.get("formal_launch_authorized") is not True:
+        block("joint_request_launch_not_authorized", "D joint-freeze request explicitly sets formal_launch_authorized=false")
 
     holdout = candidate.get("holdout", {})
     if holdout.get("account_isolation_verified") is not True:
@@ -131,7 +133,7 @@ def audit():
     if "range(26001,26011)" in d07_source and "range(26021,26031)" in d07_source:
         block("D07_runner_uses_disclosed_development_seeds", "Current D07 paired runner enumerates the old disclosed 26001-26030 development seeds; it is not bound to the committed new holdout")
     b08_source = (ROOT / B08_RUNNER_PATH).read_text(encoding="utf-8")
-    if "development-only" in b08_source and "not a blind holdout launch" in b08_source:
+    if "development-only" in b08_source.lower() and "not a blind holdout launch" in b08_source.lower():
         notes.append("B08 runner is explicitly development-only; do not treat its output as formal blind-test evidence")
 
     tracked_b08_ledgers = [
