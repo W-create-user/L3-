@@ -121,10 +121,6 @@ def main(argv=None):
     result = EvidenceResult()
     load_suite().run(result)
     records = sorted(result.records, key=lambda item: item["test"])
-    by_suffix = {
-        record["test"].split(".")[-2] + "." + record["test"].split(".")[-1]: record["status"]
-        for record in records
-    }
     coverage = {
         scenario: next(
             (record["status"] for record in records if record["test"].endswith(test_suffix)),
