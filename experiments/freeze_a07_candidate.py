@@ -5,6 +5,7 @@ import argparse
 import hashlib
 import importlib.metadata
 import json
+import os
 import platform
 import subprocess
 import sys
@@ -84,11 +85,21 @@ def build_manifest():
         f"{item['path']}:{item['sha256']}" for item in sorted(files, key=lambda x: x["path"])
     ).encode("utf-8")
     config = json.loads((ROOT / CANDIDATE_CONFIG).read_text(encoding="utf-8"))
+    commit_parts = git("rev-list", "--parents", "-n", "1", "HEAD").split()
+    parents = commit_parts[1:]
+    source_commit = commit_parts[0]
     return {
         "candidate_id": config["candidate_id"],
         "candidate_status": config["candidate_status"],
         "created_at_utc": datetime.now(timezone.utc).isoformat(),
-        "source_commit": git("rev-parse", "HEAD"),
+        "source_commit": source_commit,
+        "source_commit_parents": parents,
+        "source_base_commit": parents[0] if len(parents) > 1 else None,
+        "source_branch_commit": parents[1] if len(parents) > 1 else source_commit,
+        "github_event_name": os.environ.get("GITHUB_EVENT_NAME"),
+        "github_ref": os.environ.get("GITHUB_REF"),
+        "github_head_ref": os.environ.get("GITHUB_HEAD_REF"),
+        "github_base_ref": os.environ.get("GITHUB_BASE_REF"),
         "source_tag": git("describe", "--tags", "--always"),
         "working_tree_clean": True,
         "python_version": sys.version,
