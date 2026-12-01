@@ -577,6 +577,7 @@ class _MessageClientBase:
         self.role = _nonempty(role, "role", 16)
         self.session_id = None
         self.closed = False
+        self._wall_clock = time.time
         self._heartbeat_thread = None
         self._heartbeat_stop = None
         self.heartbeat_error = None
@@ -659,7 +660,7 @@ class _MessageClientBase:
         if (isinstance(ttl_seconds, bool) or not isinstance(ttl_seconds, (int, float))
                 or not math.isfinite(ttl_seconds) or ttl_seconds <= 0):
             raise ValueError("ttl_seconds must be finite and positive")
-        now = time.time()
+        now = self._wall_clock()
         message = {
             "message_id": message_id or uuid4().hex,
             "sender": self.role,
@@ -720,6 +721,8 @@ class LocalMessageClient(_MessageClientBase):
     def __init__(self, core, role):
         super().__init__(role)
         self.core = core
+        # Keep deterministic local tests and simulations on the broker's clock.
+        self._wall_clock = core.wall_clock
 
     def _request(self, operation, **fields):
         self._ensure_open()
