@@ -7,6 +7,7 @@ step/before ack becomes outcome-unknown and cannot be automatically replayed.
 import argparse
 import json
 import multiprocessing as mp
+import queue
 import time
 from pathlib import Path
 from types import SimpleNamespace
@@ -275,6 +276,9 @@ def _d_process(address, barrier, registered, results):
         if response is None:
             raise TimeoutError("D did not receive a review request")
         results.put(response)
+    except Exception as error:
+        results.put({"role": "D", "error": type(error).__name__ + ": " + str(error)})
+        raise
     finally:
         client.close()
 
@@ -347,6 +351,7 @@ def _b_process(address, barrier, registered, results, gateway_log):
     except Exception as error:
         results.put({"role": "B", "error": type(error).__name__ + ": " + str(error)})
         client.close(unregister=False)
+        raise
 
 
 def main():
@@ -382,17 +387,26 @@ def main():
             raise RuntimeError(f"Not all roles registered: {registered_roles}")
         barrier.set()
         for process in processes:
-            process.join(15.0)
+            process.join(18.0)
             if process.is_alive():
                 process.terminate()
                 process.join(3.0)
-                raise RuntimeError("Role process did not exit: " + process.name)
-            if process.exitcode != 0:
-                raise RuntimeError(f"Role process failed: {process.name} exit={process.exitcode}")
-        process_results = [results.get(timeout=5.0) for _ in processes]
+        process_results = []
+        for _ in processes:
+            try:
+                process_results.append(results.get(timeout=5.0))
+            except queue.Empty:
+                break
+        failed_processes = [
+            {"name": process.name, "exitcode": process.exitcode}
+            for process in processes if process.exitcode != 0
+        ]
         errors = [row for row in process_results if "error" in row]
-        if errors:
-            raise RuntimeError("Cross-process gateway integration failed: " + repr(errors))
+        if failed_processes or errors or len(process_results) != len(processes):
+            raise RuntimeError(
+                "Cross-process gateway integration failed; "
+                f"processes={failed_processes}; results={process_results}"
+            )
         b_result = next(row for row in process_results if row["role"] == "B")
         a_result = next(row for row in process_results if row["role"] == "A")
         if (a_result["first_status"] != "accepted"
