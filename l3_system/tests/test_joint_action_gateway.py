@@ -102,3 +102,43 @@ class JointGatewayTests(unittest.TestCase):
             results=list(workers.map(lambda actor:self.submit(context,actor,[0,0]),['right','left']))
         self.assertTrue(all(row['status']=='accepted' for row in results));self.assertEqual(self.a.step_calls,0)
         self.assertTrue(self.g.finish('cycle')['success']);self.assertEqual(self.a.step_calls,1)
+
+    def test_discrete_action_axis_accepts_only_declared_values(self):
+        adapter=OwnedFake()
+        executor=ExecutionAgent(adapter,log_path=Path(self.tmp.name)/'discrete-B.jsonl')
+        executor.reset()
+        monitor=MonitoringAgent(adapter.action_space,adapter.observation_space)
+        config=copy.deepcopy(CONFIG)
+        config['discrete_actions']={'3':[0,1]}
+        gateway=JointActionGateway(executor,monitor,config,clock=lambda:0.)
+        context=gateway.begin('binary')
+        gateway.submit('binary','left',[0.,0.],state_version=context['state_version'],
+                       episode_id=context['episode_id'],coordinate=context['coordinate'])
+        gateway.submit('binary','right',[.2,1.],state_version=context['state_version'],
+                       episode_id=context['episode_id'],coordinate=context['coordinate'])
+        accepted=gateway.finish('binary')
+        self.assertTrue(accepted['success'])
+        self.assertEqual(accepted['executed_joint_action'][3],1.)
+        self.assertEqual(adapter.step_calls,1)
+
+        context=gateway.begin('fractional')
+        gateway.submit('fractional','left',[0.,0.],state_version=context['state_version'],
+                       episode_id=context['episode_id'],coordinate=context['coordinate'])
+        with self.assertRaisesRegex(ValueError,'Discrete action index 3'):
+            gateway.submit('fractional','right',[.2,.5],state_version=context['state_version'],
+                           episode_id=context['episode_id'],coordinate=context['coordinate'])
+        rejected=gateway.finish('fractional')
+        self.assertEqual(rejected['status'],'invalid_component')
+        self.assertFalse(rejected['step_called'])
+        self.assertEqual(adapter.step_calls,1)
+
+    def test_invalid_discrete_action_declaration_fails_closed(self):
+        for declaration in ({'3':[0,0]},{'3':[2]},{'4':[0,1]},{'03':[0,1]}):
+            adapter=OwnedFake()
+            executor=ExecutionAgent(adapter,log_path=Path(self.tmp.name)/('invalid-'+str(len(declaration))))
+            executor.reset()
+            monitor=MonitoringAgent(adapter.action_space,adapter.observation_space)
+            config=copy.deepcopy(CONFIG)
+            config['discrete_actions']=declaration
+            with self.assertRaises(ValueError):
+                JointActionGateway(executor,monitor,config)
