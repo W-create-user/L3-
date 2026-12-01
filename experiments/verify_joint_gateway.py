@@ -1,4 +1,4 @@
-"""Real coupled mAb gateway checks, including deliberate feedback loss after a step."""
+"""B-owned mAb gateway and D-review checks; A/C orchestration is not invoked here."""
 import argparse
 import contextlib
 import json
@@ -28,6 +28,18 @@ def main():
             context=gateway.begin('valid');fill(context);result=gateway.finish('valid');records.append(result)
             require(result['success'] and adapter.step_calls==1,'Full joint action failed')
             require(gateway.finish('valid')==result and adapter.step_calls==1,'Double finish repeated model step');checks['one_step_after_out_of_order_components']=True
+            context=gateway.begin('fractional_switch')
+            try:
+                gateway.submit('fractional_switch','capture',[0.5],state_version=context['state_version'],
+                               episode_id=context['episode_id'],coordinate=context['coordinate'])
+            except ValueError:
+                pass
+            else:
+                raise RuntimeError('Fractional capture switch command was accepted')
+            result=gateway.finish('fractional_switch');records.append(result)
+            require(result['status']=='invalid_component' and adapter.step_calls==1,
+                    'Invalid discrete switch command caused a model step')
+            checks['fractional_capture_switch_rejected_no_step']=True
             context=gateway.begin('missing',timeout_seconds=1)
             gateway.submit('missing','buffer',[float(adapter._env.steady_actions[7])],state_version=context['state_version'],episode_id=context['episode_id'],coordinate=context['coordinate'])
             tick[0]=2;result=gateway.finish('missing');records.append(result)
@@ -64,6 +76,10 @@ def main():
     (a.output/'records.json').write_text(json.dumps(records,indent=2)+'\n')
     (a.output/'summary.json').write_text(json.dumps({'success':True,'checks':checks,'real_step_calls':3,
         'complete_successful_transitions':2,'deliberately_lost_feedback_after_real_step':1,
+        'partition_config':'configs/training/mab_action_partitions.draft.json',
+        'process_component_actors':['upstream','buffer','capture'],
+        'supervisory_roles_exercised':['B','D'],
+        'A_planner_called':False,'C_scheduler_called':False,
         'C05_contract_confirmed':False,'training_ready':False,'R03_runtime_enabled':False},indent=2)+'\n')
 
 if __name__=='__main__':main()

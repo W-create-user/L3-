@@ -34,6 +34,28 @@ class JointActionGateway:
                 raise ValueError('Invalid partition')
             self.partitions[actor]=copy.deepcopy(row);covered+=indices
         if sorted(covered)!=list(range(config['action_size'])):raise ValueError('Partitions overlap or do not cover action axes')
+        raw_discrete=config.get('discrete_actions',{})
+        if not isinstance(raw_discrete,dict):raise ValueError('discrete_actions must be an object')
+        self.discrete_actions={}
+        for raw_index,allowed in raw_discrete.items():
+            if type(raw_index)is int:
+                index=raw_index
+            elif isinstance(raw_index,str) and raw_index.isdigit() and str(int(raw_index))==raw_index:
+                index=int(raw_index)
+            else:
+                raise ValueError('Discrete action index must be a canonical integer')
+            if (not 0<=index<config['action_size'] or index not in covered
+                    or not isinstance(allowed,list) or not allowed):
+                raise ValueError('Invalid discrete action declaration')
+            values=[]
+            for item in allowed:
+                if (isinstance(item,bool) or not isinstance(item,(int,float))
+                        or not math.isfinite(item) or not self.adapter.action_space.low[index]<=item<=self.adapter.action_space.high[index]):
+                    raise ValueError('Discrete values must be finite and inside live action bounds')
+                value=float(item)
+                if value in values:raise ValueError('Duplicate discrete action value')
+                values.append(value)
+            self.discrete_actions[index]=tuple(values)
         self.adapter._joint_gateway_owner=self
     def _now(self):
         value=self.clock()
@@ -106,7 +128,12 @@ class JointActionGateway:
                 value=np.asarray(action)
                 if value.dtype.kind not in 'fiu' or value.shape!=(len(self.partitions[actor_id]['action_indices']),) or not np.isfinite(value).all():
                     raise ValueError('Invalid component shape/type/finite values')
-                # Preserve out-of-range finite candidates for D; no hidden clipping.
+                # Semantic discrete axes are exact; continuous out-of-range candidates remain visible to D.
+                for local_index, global_index in enumerate(self.partitions[actor_id]['action_indices']):
+                    allowed=self.discrete_actions.get(global_index)
+                    if allowed is not None and float(value[local_index]) not in allowed:
+                        raise ValueError(f'Discrete action index {global_index} must be one of {allowed}')
+                # Preserve out-of-range finite continuous candidates for D; no hidden clipping.
                 row['components'][actor_id]=value.astype(float).copy()
             except Exception:
                 self._finish_record(cycle_id,'invalid_component')

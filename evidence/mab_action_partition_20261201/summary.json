@@ -1,0 +1,64 @@
+{
+  "schema_version": "MAbActionPartitionRunEvidence/1.0",
+  "review_date": "2026-12-01",
+  "source_commit": "41926dc6ac9cc2c1844cb34c8cfc1d102a22a21c",
+  "workflow": {
+    "name": "Verify four-agent prototype",
+    "run_id": 46593083256,
+    "url": "https://github.com/W-create-user/L3-/actions/runs/46593083256",
+    "status": "completed",
+    "conclusion": "success",
+    "job": "b04-mab-control"
+  },
+  "artifact": {
+    "id": 15459822510,
+    "name": "b03-b04-mab-control-evidence",
+    "file_name": "b03-b04-mab-control-evidence-pr29.zip",
+    "size_bytes": 7881370,
+    "sha256": "b56598b4e9d235592da662411443579b891391eb9cc72e28568546fcb4e44282",
+    "contains": [
+      "mab-joint-gateway/summary.json",
+      "mab-joint-gateway/records.json",
+      "mab-joint-gateway/B_events.jsonl",
+      "b03-b04/summary.json",
+      "b04-control-study/summary.json",
+      "B04 trajectories and response_curves.png"
+    ]
+  },
+  "joint_gateway": {
+    "success": true,
+    "checks": {
+      "one_step_after_out_of_order_components": true,
+      "fractional_capture_switch_rejected_no_step": true,
+      "missing_timeout_no_step": true,
+      "duplicate_no_step": true,
+      "D_rejection_no_step": true,
+      "stale_round_no_step": true,
+      "research_wrapper_not_training_approval": true,
+      "unknown_result_latches_no_replay": true
+    },
+    "real_step_calls": 3,
+    "complete_successful_transitions": 2,
+    "deliberately_lost_feedback_after_real_step": 1,
+    "process_component_actors": [
+      "upstream",
+      "buffer",
+      "capture"
+    ],
+    "supervisory_roles_exercised": [
+      "B",
+      "D"
+    ],
+    "A_planner_called": false,
+    "C_scheduler_called": false,
+    "C05_contract_confirmed": false,
+    "training_ready": false,
+    "R03_runtime_enabled": false
+  },
+  "limitations": [
+    "The probe directly submits source steady-state action slices; it does not run three independent component policies.",
+    "The probe exercises B's joint gateway and D's review only; A planning and C CNP/lease dispatch are not invoked.",
+    "The deliberately lost feedback case is one real model step followed by an injected exception; it verifies takeover latch and no replay, not successful recovery.",
+    "No MADDPG training transition, production mAb holdout, physical safety certification, energy result or product-quality result is established."
+  ]
+}
