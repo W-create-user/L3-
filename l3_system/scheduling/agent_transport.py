@@ -137,6 +137,11 @@ class AgentMessageTransport:
             raise ValueError("sender and recipient must be one of A/B/C/D")
         if not isinstance(payload, dict):
             raise ValueError("payload must be a dictionary")
+        if (not isinstance(payload.get("schema_version"), str)
+                or not payload["schema_version"].strip()
+                or not isinstance(payload.get("environment_id"), str)
+                or not payload["environment_id"].strip()):
+            raise ValueError("A05 messages require schema_version and environment_id")
         message_id = uuid4().hex
         sent = self.clients[sender].send(
             recipient,
@@ -191,6 +196,8 @@ class AgentMessageTransport:
         record = {
             "timestamp": datetime.now(timezone.utc).isoformat(),
             "backend": self.backend,
+            "schema_version": payload["schema_version"],
+            "environment_id": payload["environment_id"],
             "sender": sender,
             "recipient": recipient,
             "kind": kind,
