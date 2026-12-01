@@ -1,4 +1,4 @@
-"""Real coupled mAb gateway checks, including deliberate feedback loss after a step."""
+"""B-owned mAb gateway and D-review checks; A/C orchestration is not invoked here."""
 import argparse
 import contextlib
 import json
@@ -78,6 +78,8 @@ def main():
         'complete_successful_transitions':2,'deliberately_lost_feedback_after_real_step':1,
         'partition_config':'configs/training/mab_action_partitions.draft.json',
         'process_component_actors':['upstream','buffer','capture'],
+        'supervisory_roles_exercised':['B','D'],
+        'A_planner_called':False,'C_scheduler_called':False,
         'C05_contract_confirmed':False,'training_ready':False,'R03_runtime_enabled':False},indent=2)+'\n')
 
 if __name__=='__main__':main()
