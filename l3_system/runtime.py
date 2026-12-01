@@ -42,7 +42,7 @@ class MultiAgentSystem:
         self.transitions.append(record)
         self.state = state
 
-    def run_cycle(self, goal='执行一次仿真控制任务', *, action_generator=None, goal_cycle=None):
+    def run_cycle(self, goal='执行一次仿真控制任务', *, action_generator=None, goal_cycle=None, llm_parser=None):
         from l3_system.main import run_control_cycle
         if self.state != 'autonomous':
             raise RuntimeError('Human confirmation is required before another cycle')
@@ -55,7 +55,8 @@ class MultiAgentSystem:
                     goal=goal, executor=self.executor, monitor=self.monitor,
                     scheduler=self.scheduler, decision=self.decision,
                     action_generator=generator, event_path=self.event_path, goal_cycle=goal_cycle,
-                    **({"bid_provider": self.bid_provider} if self.bid_provider else {}))
+                    **({"bid_provider": self.bid_provider} if self.bid_provider else {}),
+                    **({"llm_parser": llm_parser} if llm_parser is not None else {}))
                 attempts.append(result)
                 self.history.append(result)
                 summary = result['summary']
