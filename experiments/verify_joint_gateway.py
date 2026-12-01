@@ -76,6 +76,8 @@ def main():
     (a.output/'records.json').write_text(json.dumps(records,indent=2)+'\n')
     (a.output/'summary.json').write_text(json.dumps({'success':True,'checks':checks,'real_step_calls':3,
         'complete_successful_transitions':2,'deliberately_lost_feedback_after_real_step':1,
+        'partition_config':'configs/training/mab_action_partitions.draft.json',
+        'process_component_actors':['upstream','buffer','capture'],
         'C05_contract_confirmed':False,'training_ready':False,'R03_runtime_enabled':False},indent=2)+'\n')
 
 if __name__=='__main__':main()
