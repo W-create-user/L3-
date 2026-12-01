@@ -91,6 +91,7 @@ class MessageRouterCore:
         self.request_cache = OrderedDict()
         self.message_fingerprints = {}
         self.role_loss_events = deque(maxlen=max_dedupe_entries)
+        self.takeover_event_history = deque(maxlen=max_dedupe_entries)
         self.takeover_event_ids = deque(maxlen=max_dedupe_entries)
         self.takeover_required = False
         self.takeover_acknowledgements = deque(maxlen=max_dedupe_entries)
@@ -125,6 +126,7 @@ class MessageRouterCore:
             "takeover_required": True,
         }
         self.role_loss_events.append(event)
+        self.takeover_event_history.append(event)
         self.takeover_event_ids.append(event["event_id"])
         self.takeover_required = True
         return event
@@ -155,6 +157,14 @@ class MessageRouterCore:
             events = list(self.role_loss_events)
             self.role_loss_events.clear()
             return copy.deepcopy(events)
+
+    def pending_takeover_events(self):
+        with self._lock:
+            pending_ids = set(self.takeover_event_ids)
+            return copy.deepcopy([
+                event for event in self.takeover_event_history
+                if event["event_id"] in pending_ids
+            ])
 
     def reconcile_unknown_executions(
         self, *, operator, reason, resolution, message_ids=None,
@@ -283,6 +293,7 @@ class MessageRouterCore:
                         "takeover_required": True,
                     }
                     self.role_loss_events.append(event)
+                    self.takeover_event_history.append(event)
                     self.takeover_event_ids.append(event["event_id"])
                 else:
                     record["status"] = "expired"
