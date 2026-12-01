@@ -65,11 +65,11 @@ jobs:
           OPENBLAS_NUM_THREADS: '1'
           OMP_NUM_THREADS: '1'
         run: |
+          python -m experiments.freeze_a07_candidate --output outputs/a07-candidate
           python -m deliverables.C10.acceptance --out outputs/c-acceptance
           python -m experiments.verify_four_process_zmq --output outputs/four-process-zmq
           python -m experiments.verify_zmq_gateway_execution --output outputs/zmq-gateway-execution
           python -m unittest l3_system.tests.test_a05_agent_message_lifecycle -v
-          python -m experiments.freeze_a07_candidate --output outputs/a07-candidate
           python -m experiments.verify_a07_integration --output outputs/a07-integration --manifest outputs/a07-candidate/manifest.json --require-zmq
       - uses: actions/upload-artifact@v4
         if: always()
