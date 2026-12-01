@@ -157,9 +157,18 @@ class LocalMessageBusTests(unittest.TestCase):
         self.assertEqual(record["status"], "outcome_unknown")
         self.assertTrue(self.core.takeover_required)
         events = self.core.drain_role_loss_events()
-        self.assertEqual(len(events), 1)
-        self.assertEqual(events[0]["role"], "B")
-        self.assertEqual(events[0]["execution_outcome_unknown_ids"], [delivered["message_id"]])
+        self.assertEqual(len(events), 2)
+        self.assertTrue(any(
+            event["event"] == "execution_outcome_unknown"
+            and event["message_id"] == delivered["message_id"]
+            for event in events
+        ))
+        self.assertTrue(any(
+            event["event"] == "agent_lost"
+            and event["role"] == "B"
+            and event["execution_outcome_unknown_ids"] == [delivered["message_id"]]
+            for event in events
+        ))
 
         replacement_b = LocalMessageClient(self.core, "B")
         self.assertEqual(replacement_b.register()["status"], "registered")
@@ -190,7 +199,7 @@ class LocalMessageBusTests(unittest.TestCase):
         audit = self.core.acknowledge_takeover(
             operator="human-operator", reason="reconciled B process loss and unknown execution"
         )
-        self.assertEqual(audit["events"], [events[0]["event_id"]])
+        self.assertEqual(audit["events"], [event["event_id"] for event in events])
         self.assertFalse(self.core.takeover_required)
         self.assertEqual(
             send_task(self.a, message_id="new-action", execution_intent=True)["status"],
