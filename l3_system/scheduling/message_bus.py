@@ -90,16 +90,49 @@ class MessageRouterCore:
         self.message_order = deque()
         self.request_cache = OrderedDict()
         self.message_fingerprints = {}
+        self.role_loss_events = deque(maxlen=max_dedupe_entries)
+        self.takeover_required = False
+        self.takeover_acknowledgements = []
         self.duplicate_sends = 0
         self.duplicate_acks = 0
         self._lock = threading.RLock()
+
+    def _mark_role_lost(self, role, session, now, reason):
+        if not session or not session["active"]:
+            return None
+        session["active"] = False
+        unknown_execution_ids = []
+        pending_message_ids = []
+        for message_id, record in self.messages.items():
+            if record["message"]["recipient"] != role or record["status"] != "inflight":
+                continue
+            pending_message_ids.append(message_id)
+            if record["message"].get("execution_intent") is True:
+                record["status"] = "outcome_unknown"
+                record["outcome_unknown_at"] = self.wall_clock()
+                unknown_execution_ids.append(message_id)
+                self._remove_from_queue(role, message_id)
+        event = {
+            "event_id": uuid4().hex,
+            "event": "agent_lost",
+            "role": role,
+            "session_id": session["session_id"],
+            "reason": reason,
+            "detected_at": self.wall_clock(),
+            "pending_message_ids": pending_message_ids,
+            "execution_outcome_unknown_ids": unknown_execution_ids,
+            "takeover_required": True,
+        }
+        self.role_loss_events.append(event)
+        self.takeover_required = True
+        return event
 
     def _active_session(self, role, session_id, now):
         session = self.sessions.get(role)
         if not session or not session["active"] or session["session_id"] != session_id:
             return None
         if now - session["last_seen"] >= self.heartbeat_timeout_seconds:
-            session["active"] = False
+            self._mark_role_lost(role, session, now, "heartbeat_timeout")
             return None
         return session
 
@@ -108,9 +141,33 @@ class MessageRouterCore:
         if not session or not session["active"]:
             return False
         if now - session["last_seen"] >= self.heartbeat_timeout_seconds:
-            session["active"] = False
+            self._mark_role_lost(role, session, now, "heartbeat_timeout")
             return False
         return True
+
+    def drain_role_loss_events(self):
+        with self._lock:
+            events = list(self.role_loss_events)
+            self.role_loss_events.clear()
+            return copy.deepcopy(events)
+
+    def acknowledge_takeover(self, *, operator, reason):
+        if not isinstance(operator, str) or not operator.strip():
+            raise ValueError("operator must be nonempty")
+        if not isinstance(reason, str) or not reason.strip():
+            raise ValueError("reason must be nonempty")
+        with self._lock:
+            if not self.takeover_required:
+                raise MessageBusError("No pending transport takeover")
+            record = {
+                "operator": operator.strip(),
+                "reason": reason.strip(),
+                "acknowledged_at": self.wall_clock(),
+                "events": [event["event_id"] for event in self.role_loss_events],
+            }
+            self.takeover_acknowledgements.append(record)
+            self.takeover_required = False
+            return copy.deepcopy(record)
 
     def _remove_from_queue(self, role, message_id):
         try:
@@ -156,7 +213,8 @@ class MessageRouterCore:
     def _message_fingerprint(self, message):
         fields = (
             "message_id", "sender", "recipient", "kind", "correlation_id",
-            "task_id", "subtask_id", "attempt", "episode_id", "state_version", "payload",
+            "task_id", "subtask_id", "attempt", "episode_id", "state_version",
+            "execution_intent", "payload",
         )
         return hashlib.sha256(_canonical_bytes({key: message.get(key) for key in fields})).hexdigest()
 
@@ -183,6 +241,9 @@ class MessageRouterCore:
         subtask_id = message.get("subtask_id")
         if subtask_id is not None:
             _nonempty(subtask_id, "subtask_id")
+        execution_intent = message.get("execution_intent", False)
+        if type(execution_intent) is not bool:
+            raise ValueError("execution_intent must be boolean")
         payload = message.get("payload")
         if not isinstance(payload, dict):
             raise ValueError("payload must be an object")
@@ -211,8 +272,10 @@ class MessageRouterCore:
             if role not in self.roles:
                 return {"status": "unknown_role"}
             current = self.sessions.get(role)
-            if current and current["active"] and now - current["last_seen"] < self.heartbeat_timeout_seconds:
-                return {"status": "identity_in_use"}
+            if current and current["active"]:
+                if now - current["last_seen"] < self.heartbeat_timeout_seconds:
+                    return {"status": "identity_in_use"}
+                self._mark_role_lost(role, current, now, "heartbeat_timeout")
             session_id = uuid4().hex
             self.sessions[role] = {
                 "session_id": session_id,
@@ -231,7 +294,14 @@ class MessageRouterCore:
             return {"status": "heartbeat_ack", "role": role, "last_seen": now}
 
         if operation == "unregister":
-            session["active"] = False
+            has_inflight = any(
+                row["message"]["recipient"] == role and row["status"] == "inflight"
+                for row in self.messages.values()
+            )
+            if has_inflight:
+                self._mark_role_lost(role, session, now, "unregister_with_inflight_message")
+            else:
+                session["active"] = False
             return {"status": "unregistered", "role": role}
 
         if operation == "send":
@@ -242,6 +312,8 @@ class MessageRouterCore:
                 return {"status": "invalid_message", "reason": str(error)}
             if not self._role_is_active(recipient, now):
                 return {"status": "recipient_unavailable", "recipient": recipient}
+            if message.get("execution_intent") is True and self.takeover_required:
+                return {"status": "takeover_required", "recipient": recipient}
             message_id = message["message_id"]
             fingerprint = self._message_fingerprint(message)
             previous = self.message_fingerprints.get(message_id)
@@ -275,7 +347,9 @@ class MessageRouterCore:
             queue = self.queues[role]
             for message_id in tuple(queue):
                 record = self.messages.get(message_id)
-                if record is None or record["status"] in {"acked", "expired"}:
+                if record is None or record["status"] in {"acked", "expired", "outcome_unknown"}:
+                    continue
+                if record["message"].get("execution_intent") is True and self.takeover_required:
                     continue
                 if record["status"] == "inflight":
                     if record["session_id"] == session_id:
@@ -366,8 +440,11 @@ class MessageRouterCore:
                 "inflight_messages": sum(row["status"] == "inflight" for row in self.messages.values()),
                 "acked_messages": sum(row["status"] == "acked" for row in self.messages.values()),
                 "expired_messages": sum(row["status"] == "expired" for row in self.messages.values()),
+                "outcome_unknown_messages": sum(row["status"] == "outcome_unknown" for row in self.messages.values()),
                 "duplicate_sends": self.duplicate_sends,
                 "duplicate_acks": self.duplicate_acks,
+                "takeover_required": self.takeover_required,
+                "role_loss_event_count": len(self.role_loss_events),
             }
 
 
@@ -400,9 +477,12 @@ class _MessageClientBase:
         attempt=1,
         episode_id=None,
         state_version=None,
+        execution_intent=False,
         ttl_seconds=10.0,
     ):
         self._ensure_registered()
+        if type(execution_intent) is not bool:
+            raise ValueError("execution_intent must be boolean")
         if (isinstance(ttl_seconds, bool) or not isinstance(ttl_seconds, (int, float))
                 or not math.isfinite(ttl_seconds) or ttl_seconds <= 0):
             raise ValueError("ttl_seconds must be finite and positive")
@@ -418,6 +498,7 @@ class _MessageClientBase:
             "attempt": attempt,
             "episode_id": episode_id,
             "state_version": state_version,
+            "execution_intent": execution_intent,
             "created_at": now,
             "expires_at": now + float(ttl_seconds),
             "payload": payload,
