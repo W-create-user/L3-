@@ -263,11 +263,21 @@ class MAbJointOrchestrator:
         c_locks_released = not bool(self.scheduler.active_agent_tasks)
         if not c_locks_released or (record["step_delta"] != 0 and not record["success"]):
             self.takeover_required = True
+        c_scheduler_called = any(
+            task["subtask_id"] in self.scheduler.tasks for task in plan["component_tasks"]
+        )
+        roles = ["A"]
+        if c_scheduler_called:
+            roles.append("C")
+        roles.append("B")
+        if record["execution_result"] is not None:
+            roles.append("D")
         return {
             "summary": {
                 "cycle_id": cycle_id,
                 "success": bool(record["success"]),
                 "A_plan_created": True,
+                "C_scheduler_called": c_scheduler_called,
                 "C_component_tasks": len(plan["component_tasks"]),
                 "C_awards": len(assignments),
                 "C_feedback_receipts": len(feedback),
@@ -276,7 +286,7 @@ class MAbJointOrchestrator:
                 "D_joint_review_required": True,
                 "D_review_completed": record["execution_result"] is not None,
                 "D_rejected": record["rejected"],
-                "supervisory_roles_exercised": ["A", "C", "B", "D"],
+                "supervisory_roles_exercised": roles,
                 "process_component_actors": ["upstream", "buffer", "capture"],
                 "training_ready": False,
                 "C05_contract_confirmed": False,
