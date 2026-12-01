@@ -1,0 +1,561 @@
+"""At-least-once A/B/C/D message routing over local or ZeroMQ transports.
+
+The broker deduplicates request IDs and message IDs, correlates acknowledgements,
+enforces role identity/heartbeats and redelivers unacknowledged messages after a
+process/session change. This is not an exactly-once execution guarantee: B's
+execution gateway and state reconciliation remain authoritative.
+"""
+from __future__ import annotations
+
+import copy
+import hashlib
+import json
+import math
+import threading
+import time
+from collections import OrderedDict, deque
+from uuid import uuid4
+
+from l3_system.scheduling.transport import (
+    MAX_FRAME,
+    TransportError,
+    TransportTimeout,
+    ZmqDealerEndpoint,
+    ZmqRouterEndpoint,
+)
+
+AGENT_ROLES = frozenset({"A", "B", "C", "D"})
+
+
+class MessageBusError(RuntimeError):
+    pass
+
+
+def _canonical_bytes(value):
+    return json.dumps(
+        value, ensure_ascii=False, sort_keys=True, separators=(",", ":"), allow_nan=False
+    ).encode("utf-8")
+
+
+def _nonempty(value, field, limit=128):
+    if not isinstance(value, str) or not value.strip() or len(value) > limit:
+        raise ValueError(f"{field} must be a nonempty string of at most {limit} characters")
+    return value.strip()
+
+
+class MessageRouterCore:
+    """Single-thread-safe routing state shared by local and ZeroMQ clients."""
+
+    def __init__(
+        self,
+        *,
+        roles=AGENT_ROLES,
+        heartbeat_timeout_seconds=2.0,
+        delivery_lease_seconds=0.5,
+        max_message_ttl_seconds=30.0,
+        max_pending_per_role=1000,
+        max_frame=MAX_FRAME,
+        max_dedupe_entries=10000,
+        clock=time.monotonic,
+        wall_clock=time.time,
+    ):
+        self.roles = frozenset(roles)
+        if not self.roles or any(not isinstance(role, str) or not role for role in self.roles):
+            raise ValueError("roles must contain nonempty strings")
+        for name, value in (
+            ("heartbeat_timeout_seconds", heartbeat_timeout_seconds),
+            ("delivery_lease_seconds", delivery_lease_seconds),
+            ("max_message_ttl_seconds", max_message_ttl_seconds),
+        ):
+            if (isinstance(value, bool) or not isinstance(value, (int, float))
+                    or not math.isfinite(value) or value <= 0):
+                raise ValueError(f"{name} must be finite and positive")
+        if type(max_pending_per_role) is not int or max_pending_per_role < 1:
+            raise ValueError("max_pending_per_role must be a positive integer")
+        if type(max_frame) is not int or not 0 < max_frame <= 1_048_576:
+            raise ValueError("max_frame must be between 1 and 1048576")
+        if type(max_dedupe_entries) is not int or max_dedupe_entries < 100:
+            raise ValueError("max_dedupe_entries must be at least 100")
+        self.heartbeat_timeout_seconds = float(heartbeat_timeout_seconds)
+        self.delivery_lease_seconds = float(delivery_lease_seconds)
+        self.max_message_ttl_seconds = float(max_message_ttl_seconds)
+        self.max_pending_per_role = max_pending_per_role
+        self.max_frame = max_frame
+        self.max_dedupe_entries = max_dedupe_entries
+        self.clock = clock
+        self.wall_clock = wall_clock
+        self.sessions = {}
+        self.queues = {role: deque() for role in self.roles}
+        self.messages = {}
+        self.request_cache = OrderedDict()
+        self.message_fingerprints = {}
+        self.duplicate_sends = 0
+        self.duplicate_acks = 0
+        self._lock = threading.RLock()
+
+    def _active_session(self, role, session_id, now):
+        session = self.sessions.get(role)
+        if not session or not session["active"] or session["session_id"] != session_id:
+            return None
+        if now - session["last_seen"] >= self.heartbeat_timeout_seconds:
+            session["active"] = False
+            return None
+        return session
+
+    def _role_is_active(self, role, now):
+        session = self.sessions.get(role)
+        if not session or not session["active"]:
+            return False
+        if now - session["last_seen"] >= self.heartbeat_timeout_seconds:
+            session["active"] = False
+            return False
+        return True
+
+    def _expire_messages(self, now_mono, now_wall):
+        for record in self.messages.values():
+            if record["status"] in {"acked", "expired"}:
+                continue
+            if now_wall >= record["message"]["expires_at"]:
+                record["status"] = "expired"
+                record["expired_at"] = now_wall
+
+    def sweep(self):
+        with self._lock:
+            now = self.clock()
+            now_wall = self.wall_clock()
+            for role in tuple(self.sessions):
+                self._role_is_active(role, now)
+            self._expire_messages(now, now_wall)
+
+    def _message_fingerprint(self, message):
+        fields = (
+            "message_id", "sender", "recipient", "kind", "correlation_id",
+            "task_id", "subtask_id", "attempt", "episode_id", "state_version", "payload",
+        )
+        return hashlib.sha256(_canonical_bytes({key: message.get(key) for key in fields})).hexdigest()
+
+    def _validate_message(self, message, sender, now_wall):
+        if not isinstance(message, dict):
+            raise ValueError("message must be an object")
+        _nonempty(message.get("message_id"), "message_id")
+        _nonempty(message.get("correlation_id"), "correlation_id")
+        _nonempty(message.get("task_id"), "task_id")
+        _nonempty(message.get("kind"), "kind", 64)
+        if message.get("sender") != sender:
+            raise ValueError("message sender does not match registered role")
+        recipient = message.get("recipient")
+        if recipient not in self.roles:
+            raise ValueError("unknown message recipient")
+        if type(message.get("attempt")) is not int or message["attempt"] < 1:
+            raise ValueError("attempt must be a positive integer")
+        state_version = message.get("state_version")
+        if state_version is not None and (type(state_version) is not int or state_version < 0):
+            raise ValueError("state_version must be a nonnegative integer or null")
+        episode_id = message.get("episode_id")
+        if episode_id is not None:
+            _nonempty(episode_id, "episode_id")
+        subtask_id = message.get("subtask_id")
+        if subtask_id is not None:
+            _nonempty(subtask_id, "subtask_id")
+        payload = message.get("payload")
+        if not isinstance(payload, dict):
+            raise ValueError("payload must be an object")
+        try:
+            encoded = _canonical_bytes(message)
+        except (TypeError, ValueError, RecursionError) as error:
+            raise ValueError("message must contain finite JSON values") from error
+        if len(encoded) > self.max_frame:
+            raise ValueError("message exceeds maximum frame size")
+        created_at = message.get("created_at")
+        expires_at = message.get("expires_at")
+        for name, value in (("created_at", created_at), ("expires_at", expires_at)):
+            if (isinstance(value, bool) or not isinstance(value, (int, float))
+                    or not math.isfinite(value)):
+                raise ValueError(f"{name} must be a finite timestamp")
+        if created_at > now_wall + 1.0:
+            raise ValueError("created_at is too far in the future")
+        if expires_at <= now_wall or expires_at > now_wall + self.max_message_ttl_seconds:
+            raise ValueError("message expiry is outside the permitted TTL")
+        return recipient
+
+    def _dispatch(self, request, now, now_wall):
+        operation = request.get("operation")
+        role = request.get("role")
+        if operation == "register":
+            if role not in self.roles:
+                return {"status": "unknown_role"}
+            current = self.sessions.get(role)
+            if current and current["active"] and now - current["last_seen"] < self.heartbeat_timeout_seconds:
+                return {"status": "identity_in_use"}
+            session_id = uuid4().hex
+            self.sessions[role] = {
+                "session_id": session_id,
+                "last_seen": now,
+                "active": True,
+            }
+            return {"status": "registered", "session_id": session_id}
+
+        session_id = request.get("session_id")
+        session = self._active_session(role, session_id, now)
+        if session is None:
+            return {"status": "session_expired_or_invalid"}
+
+        if operation == "heartbeat":
+            session["last_seen"] = now
+            return {"status": "heartbeat_ack", "role": role, "last_seen": now}
+
+        if operation == "unregister":
+            session["active"] = False
+            return {"status": "unregistered", "role": role}
+
+        if operation == "send":
+            message = request.get("message")
+            try:
+                recipient = self._validate_message(message, role, now_wall)
+            except ValueError as error:
+                return {"status": "invalid_message", "reason": str(error)}
+            if not self._role_is_active(recipient, now):
+                return {"status": "recipient_unavailable", "recipient": recipient}
+            message_id = message["message_id"]
+            fingerprint = self._message_fingerprint(message)
+            previous = self.message_fingerprints.get(message_id)
+            if previous is not None:
+                if previous != fingerprint:
+                    return {"status": "conflicting_duplicate", "message_id": message_id}
+                self.duplicate_sends += 1
+                return {"status": "duplicate", "message_id": message_id, "accepted": True}
+            queue = self.queues[recipient]
+            pending = sum(
+                1 for item in queue
+                if self.messages.get(item, {}).get("status") in {"queued", "inflight"}
+            )
+            if pending >= self.max_pending_per_role:
+                return {"status": "recipient_queue_full", "recipient": recipient}
+            self.messages[message_id] = {
+                "message": copy.deepcopy(message),
+                "status": "queued",
+                "delivery_id": None,
+                "delivery_attempt": 0,
+                "delivered_at": None,
+                "session_id": None,
+            }
+            self.message_fingerprints[message_id] = fingerprint
+            queue.append(message_id)
+            return {"status": "accepted", "message_id": message_id, "accepted": True}
+
+        if operation == "receive":
+            queue = self.queues[role]
+            for message_id in tuple(queue):
+                record = self.messages.get(message_id)
+                if record is None or record["status"] in {"acked", "expired"}:
+                    continue
+                if record["status"] == "inflight":
+                    if record["session_id"] == session_id:
+                        delivery_id = record["delivery_id"]
+                        record["delivery_attempt"] += 1
+                    elif now - record["delivered_at"] < self.delivery_lease_seconds:
+                        continue
+                    else:
+                        delivery_id = None
+                else:
+                    delivery_id = None
+                if delivery_id is None:
+                    record["delivery_id"] = uuid4().hex
+                    record["delivery_attempt"] += 1
+                    record["delivered_at"] = now
+                    record["session_id"] = session_id
+                    record["status"] = "inflight"
+                record["delivered_at"] = now
+                message = copy.deepcopy(record["message"])
+                message["delivery_id"] = record["delivery_id"]
+                message["delivery_attempt"] = record["delivery_attempt"]
+                return {"status": "message", "message": message}
+            return {"status": "empty"}
+
+        if operation == "ack":
+            message_id = request.get("message_id")
+            delivery_id = request.get("delivery_id")
+            record = self.messages.get(message_id)
+            if record is None:
+                return {"status": "unknown_message"}
+            if record["status"] == "acked":
+                self.duplicate_acks += 1
+                return {"status": "duplicate_ack", "message_id": message_id}
+            if (record["status"] != "inflight"
+                    or record["message"]["recipient"] != role
+                    or record["session_id"] != session_id
+                    or record["delivery_id"] != delivery_id):
+                return {"status": "stale_delivery", "message_id": message_id}
+            record["status"] = "acked"
+            record["acked_at"] = now_wall
+            record["acked_by"] = role
+            return {"status": "acked", "message_id": message_id}
+
+        if operation == "stats":
+            return self.snapshot()
+        return {"status": "unknown_operation"}
+
+    def handle(self, request):
+        with self._lock:
+            now = self.clock()
+            now_wall = self.wall_clock()
+            self._expire_messages(now, now_wall)
+            if not isinstance(request, dict):
+                return {"status": "invalid_request"}
+            request_id = request.get("request_id")
+            try:
+                _nonempty(request_id, "request_id")
+                fingerprint = hashlib.sha256(_canonical_bytes(request)).hexdigest()
+            except (ValueError, TypeError, RecursionError):
+                return {"status": "invalid_request_id"}
+            cached = self.request_cache.get(request_id)
+            if cached is not None:
+                if cached[0] != fingerprint:
+                    return {"request_id": request_id, "status": "conflicting_request_id"}
+                self.request_cache.move_to_end(request_id)
+                return copy.deepcopy(cached[1])
+            response = self._dispatch(request, now, now_wall)
+            response["request_id"] = request_id
+            self.request_cache[request_id] = (fingerprint, copy.deepcopy(response))
+            while len(self.request_cache) > self.max_dedupe_entries:
+                self.request_cache.popitem(last=False)
+            return response
+
+    def active_roles(self):
+        with self._lock:
+            now = self.clock()
+            return sorted(role for role in self.roles if self._role_is_active(role, now))
+
+    def snapshot(self):
+        with self._lock:
+            return {
+                "active_roles": self.active_roles(),
+                "queued_messages": sum(row["status"] == "queued" for row in self.messages.values()),
+                "inflight_messages": sum(row["status"] == "inflight" for row in self.messages.values()),
+                "acked_messages": sum(row["status"] == "acked" for row in self.messages.values()),
+                "expired_messages": sum(row["status"] == "expired" for row in self.messages.values()),
+                "duplicate_sends": self.duplicate_sends,
+                "duplicate_acks": self.duplicate_acks,
+            }
+
+
+class _MessageClientBase:
+    def __init__(self, role):
+        self.role = _nonempty(role, "role", 16)
+        self.session_id = None
+        self.closed = False
+
+    def register(self):
+        response = self._request("register")
+        if response.get("status") == "registered":
+            self.session_id = response["session_id"]
+        return response
+
+    def heartbeat(self):
+        self._ensure_open()
+        return self._request("heartbeat")
+
+    def send(
+        self,
+        recipient,
+        payload,
+        *,
+        kind,
+        task_id,
+        correlation_id,
+        message_id=None,
+        subtask_id=None,
+        attempt=1,
+        episode_id=None,
+        state_version=None,
+        ttl_seconds=10.0,
+    ):
+        self._ensure_registered()
+        if (isinstance(ttl_seconds, bool) or not isinstance(ttl_seconds, (int, float))
+                or not math.isfinite(ttl_seconds) or ttl_seconds <= 0):
+            raise ValueError("ttl_seconds must be finite and positive")
+        now = time.time()
+        message = {
+            "message_id": message_id or uuid4().hex,
+            "sender": self.role,
+            "recipient": recipient,
+            "kind": kind,
+            "correlation_id": correlation_id,
+            "task_id": task_id,
+            "subtask_id": subtask_id,
+            "attempt": attempt,
+            "episode_id": episode_id,
+            "state_version": state_version,
+            "created_at": now,
+            "expires_at": now + float(ttl_seconds),
+            "payload": payload,
+        }
+        return self._request("send", message=message)
+
+    def receive(self):
+        self._ensure_registered()
+        return self._request("receive")
+
+    def ack(self, message_id, delivery_id):
+        self._ensure_registered()
+        return self._request("ack", message_id=message_id, delivery_id=delivery_id)
+
+    def _ensure_open(self):
+        if self.closed:
+            raise MessageBusError("message client is closed")
+
+    def _ensure_registered(self):
+        self._ensure_open()
+        if self.session_id is None:
+            raise MessageBusError("register the role before using the message bus")
+
+    def close(self, *, unregister=True):
+        if self.closed:
+            return
+        if unregister and self.session_id is not None:
+            try:
+                self._request("unregister")
+            except (TransportError, TransportTimeout):
+                pass
+        self._close_transport()
+        self.closed = True
+
+    def _request(self, operation, **fields):
+        raise NotImplementedError
+
+    def _close_transport(self):
+        raise NotImplementedError
+
+
+class LocalMessageClient(_MessageClientBase):
+    """In-process backend implementing the same send/receive/ack contract."""
+
+    def __init__(self, core, role):
+        super().__init__(role)
+        self.core = core
+
+    def _request(self, operation, **fields):
+        self._ensure_open()
+        request = {
+            "request_id": uuid4().hex,
+            "operation": operation,
+            "role": self.role,
+            "session_id": self.session_id,
+            **fields,
+        }
+        return self.core.handle(request)
+
+    def _close_transport(self):
+        return None
+
+
+class ZmqMessageBroker:
+    """ROUTER broker hosted by one thread; four agent roles connect as processes."""
+
+    def __init__(self, *, core=None, timeout_ms=100, max_frame=MAX_FRAME):
+        self.core = core or MessageRouterCore(max_frame=max_frame)
+        self.timeout_ms = timeout_ms
+        self.max_frame = max_frame
+        self.address = None
+        self.error = None
+        self._stop = threading.Event()
+        self._ready = threading.Event()
+        self._thread = None
+
+    def start(self, timeout_seconds=5.0):
+        if self._thread is not None:
+            raise MessageBusError("broker can only be started once")
+        self._thread = threading.Thread(target=self._serve, name="l3-zmq-broker", daemon=True)
+        self._thread.start()
+        if not self._ready.wait(timeout_seconds):
+            raise MessageBusError("ZeroMQ broker did not become ready")
+        if self.error is not None:
+            raise MessageBusError(f"ZeroMQ broker failed: {self.error}")
+        return self.address
+
+    def _serve(self):
+        try:
+            with ZmqRouterEndpoint(timeout_ms=self.timeout_ms, max_frame=self.max_frame) as endpoint:
+                self.address = endpoint.address
+                self._ready.set()
+                while not self._stop.is_set():
+                    try:
+                        identity, request = endpoint.receive()
+                    except TransportTimeout:
+                        self.core.sweep()
+                        continue
+                    except TransportError:
+                        self.core.sweep()
+                        continue
+                    response = self.core.handle(request)
+                    try:
+                        endpoint.send(identity, response)
+                    except (TransportError, TransportTimeout):
+                        # A disconnected client retries the same request_id;
+                        # the core returns its cached response without repeating work.
+                        self.core.sweep()
+        except Exception as error:
+            self.error = type(error).__name__ + ": " + str(error)
+            self._ready.set()
+
+    def close(self, timeout_seconds=5.0):
+        self._stop.set()
+        if self._thread is not None:
+            self._thread.join(timeout_seconds)
+            if self._thread.is_alive():
+                raise MessageBusError("ZeroMQ broker thread did not stop")
+
+
+class ZmqMessageClient(_MessageClientBase):
+    """DEALER client with request-ID retries and application-level deduplication."""
+
+    def __init__(self, role, address, *, timeout_ms=1000, max_frame=MAX_FRAME, max_retries=1):
+        super().__init__(role)
+        if type(max_retries) is not int or max_retries < 0 or max_retries > 5:
+            raise ValueError("max_retries must be between 0 and 5")
+        self.address = address
+        self.timeout_ms = timeout_ms
+        self.max_frame = max_frame
+        self.max_retries = max_retries
+        self.identity = f"{self.role}:{uuid4().hex}".encode("ascii")
+        self.endpoint = ZmqDealerEndpoint(
+            address=address,
+            identity=self.identity,
+            timeout_ms=timeout_ms,
+            max_frame=max_frame,
+        )
+
+    def _reconnect(self):
+        self.endpoint.close()
+        self.endpoint = ZmqDealerEndpoint(
+            address=self.address,
+            identity=self.identity,
+            timeout_ms=self.timeout_ms,
+            max_frame=self.max_frame,
+        )
+
+    def _request(self, operation, **fields):
+        self._ensure_open()
+        request_id = uuid4().hex
+        request = {
+            "request_id": request_id,
+            "operation": operation,
+            "role": self.role,
+            "session_id": self.session_id,
+            **fields,
+        }
+        last_error = None
+        for attempt in range(self.max_retries + 1):
+            try:
+                self.endpoint.send(request)
+                response = self.endpoint.receive()
+                if response.get("request_id") != request_id:
+                    raise TransportError("ZeroMQ response correlation mismatch")
+                return response
+            except TransportTimeout as error:
+                last_error = error
+                self._reconnect()
+        raise TransportTimeout(f"ZeroMQ request timed out after retries: {last_error}") from last_error
+
+    def _close_transport(self):
+        self.endpoint.close()
