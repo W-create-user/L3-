@@ -26,18 +26,19 @@ def _role_process(role, address, registered, start_event, results):
             return
 
         send_results = []
-        for sequence in (1, 2):
+        for sequence in (2, 1):
             message_id = f"{role}-{sequence}"
             payload = {"from": role, "sequence": sequence}
             first = client.send(
                 NEXT_ROLE[role],
                 payload,
-                kind="component_task",
+                kind="coordination_notice",
                 task_id=f"task-{role}",
                 subtask_id=f"{role}:subtask",
                 attempt=sequence,
                 episode_id="zmq-four-role-episode",
                 state_version=sequence,
+                execution_intent=False,
                 correlation_id=f"corr-{role}-{sequence}",
                 message_id=message_id,
                 ttl_seconds=10.0,
@@ -45,7 +46,7 @@ def _role_process(role, address, registered, start_event, results):
             duplicate = client.send(
                 NEXT_ROLE[role],
                 payload,
-                kind="component_task",
+                kind="coordination_notice",
                 task_id=f"task-{role}",
                 subtask_id=f"{role}:subtask",
                 attempt=sequence,
@@ -62,14 +63,16 @@ def _role_process(role, address, registered, start_event, results):
             })
 
         received = []
-        for expected_sequence in (1, 2):
+        for expected_sequence in (2, 1):
             response = client.receive()
             if response.get("status") != "message":
                 results.put({"role": role, "error": "message_not_received", "response": response})
                 return
             message = response["message"]
             if (message["sender"] != PREVIOUS_ROLE[role]
-                    or message["payload"]["sequence"] != expected_sequence):
+                    or message["payload"]["sequence"] != expected_sequence
+                    or message["state_version"] != expected_sequence
+                    or message["correlation_id"] != f"corr-{PREVIOUS_ROLE[role]}-{expected_sequence}"):
                 results.put({"role": role, "error": "message_order_or_sender_mismatch", "message": message})
                 return
             received.append({
@@ -112,7 +115,7 @@ def _restart_b(address, expected_message_id, results):
             return
         client.heartbeat()
         received = []
-        for expected_sequence in (1, 2):
+        for expected_sequence in (2, 1):
             response = client.receive()
             if response.get("status") != "message":
                 results.put({"role": "B-restart", "error": "redelivery_missing", "response": response})
@@ -210,6 +213,7 @@ def main():
             raise RuntimeError(f"B restart failed: {recovery}")
         worker_results.append(recovery)
 
+        loss_events = core.drain_role_loss_events()
         snapshot = core.snapshot()
         expected_roles = {"A", "B", "C", "D"}
         ordinary = {row["role"]: row for row in worker_results if row["role"] in expected_roles and row["role"] != "B"}
@@ -217,10 +221,14 @@ def main():
             raise RuntimeError("A/C/D process results are incomplete")
         if any([x["duplicate_status"] != "duplicate" for row in worker_results if "send_results" in row for x in row["send_results"]]):
             raise RuntimeError("Duplicate message submission was not suppressed")
-        if [x["sequence"] for row in ordinary.values() for x in row["received"]] != [1, 2, 1, 2, 1, 2]:
-            raise RuntimeError("Per-recipient FIFO order was not preserved")
+        if any([x["sequence"] for x in row["received"]] != [2, 1] for row in ordinary.values()):
+            raise RuntimeError("Out-of-order state versions or correlation IDs were not preserved per recipient")
         if recovery["received"][0]["message_id"] != unacked_id or recovery["received"][0]["delivery_attempt"] != 2:
-            raise RuntimeError("Unacknowledged B message was not redelivered after reconnect")
+            raise RuntimeError("Unacknowledged non-execution message was not redelivered after reconnect")
+        if (not snapshot["takeover_required"]
+                or not any(event["event"] == "agent_lost" and event["role"] == "B"
+                           for event in loss_events)):
+            raise RuntimeError("B process loss did not raise a transport takeover event")
         if snapshot["active_roles"] or snapshot["queued_messages"] or snapshot["inflight_messages"]:
             raise RuntimeError(f"Broker retained active sessions or messages: {snapshot}")
         if snapshot["acked_messages"] != 8 or snapshot["duplicate_sends"] != 8 or snapshot["duplicate_acks"] != 8:
@@ -236,8 +244,11 @@ def main():
             "duplicate_send_attempts_suppressed": snapshot["duplicate_sends"],
             "messages_acknowledged": snapshot["acked_messages"],
             "duplicate_ack_attempts_idempotent": snapshot["duplicate_acks"],
-            "fifo_order_preserved_per_recipient": True,
+            "out_of_order_state_versions_and_correlation_preserved": True,
             "correlation_task_episode_state_attempt_fields_preserved": True,
+            "B_process_loss_raised_takeover_event": True,
+            "takeover_required_until_human_ack": snapshot["takeover_required"],
+            "loss_events": loss_events,
             "live_duplicate_role_registration_rejected": True,
             "B_unacked_message_redelivered_after_process_restart": True,
             "B_redelivery_attempt": recovery["received"][0]["delivery_attempt"],
