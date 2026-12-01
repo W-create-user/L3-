@@ -147,7 +147,7 @@ def main():
     results = context.Queue()
     start_event = context.Event()
     core = MessageRouterCore(
-        heartbeat_timeout_seconds=1.0,
+        heartbeat_timeout_seconds=3.0,
         delivery_lease_seconds=0.2,
         max_message_ttl_seconds=10.0,
     )
@@ -190,7 +190,7 @@ def main():
         if identity_in_use != "identity_in_use":
             raise RuntimeError("Duplicate live B process identity was not rejected")
 
-        time.sleep(1.1)
+        time.sleep(3.1)
         restart_results = context.Queue()
         restart = context.Process(
             target=_restart_b,
@@ -217,7 +217,7 @@ def main():
             raise RuntimeError("A/C/D process results are incomplete")
         if any([x["duplicate_status"] != "duplicate" for row in worker_results if "send_results" in row for x in row["send_results"]]):
             raise RuntimeError("Duplicate message submission was not suppressed")
-        if any([x["sequence"] for row in ordinary.values() for x in row["received"]] != [1, 2, 1, 2, 1, 2]):
+        if [x["sequence"] for row in ordinary.values() for x in row["received"]] != [1, 2, 1, 2, 1, 2]:
             raise RuntimeError("Per-recipient FIFO order was not preserved")
         if recovery["received"][0]["message_id"] != unacked_id or recovery["received"][0]["delivery_attempt"] != 2:
             raise RuntimeError("Unacknowledged B message was not redelivered after reconnect")
