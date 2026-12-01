@@ -100,8 +100,9 @@ class LocalMessageBusTests(unittest.TestCase):
 
     def test_inactive_recipient_is_not_given_new_work(self):
         self.b.close(unregister=False)
-        self.clock.advance(2.1)
+        self.clock.advance(1.5)
         self.a.heartbeat()
+        self.clock.advance(0.6)
         result = send_task(self.a, message_id="offline")
         self.assertEqual(result["status"], "recipient_unavailable")
 
@@ -117,8 +118,10 @@ class LocalMessageBusTests(unittest.TestCase):
         self.assertTrue(delivered["execution_intent"])
 
         # B exits after delivery but before its durable execution receipt/ack.
+        self.clock.advance(1.5)
+        self.a.heartbeat()
         self.b.close(unregister=False)
-        self.clock.advance(2.1)
+        self.clock.advance(0.6)
         self.core.sweep()
         record = self.core.messages[delivered["message_id"]]
         self.assertEqual(record["status"], "outcome_unknown")
@@ -132,10 +135,7 @@ class LocalMessageBusTests(unittest.TestCase):
         self.assertEqual(replacement_b.register()["status"], "registered")
         self.assertEqual(replacement_b.receive()["status"], "empty")
 
-        # A also missed its heartbeat while the simulated clock advanced.
-        replacement_a = LocalMessageClient(self.core, "A")
-        self.assertEqual(replacement_a.register()["status"], "registered")
-        blocked = send_task(replacement_a, message_id="blocked-action", execution_intent=True)
+        blocked = send_task(self.a, message_id="blocked-action", execution_intent=True)
         self.assertEqual(blocked["status"], "takeover_required")
 
         audit = self.core.acknowledge_takeover(
@@ -144,11 +144,10 @@ class LocalMessageBusTests(unittest.TestCase):
         self.assertEqual(audit["events"], [events[0]["event_id"]])
         self.assertFalse(self.core.takeover_required)
         self.assertEqual(
-            send_task(replacement_a, message_id="new-action", execution_intent=True)["status"],
+            send_task(self.a, message_id="new-action", execution_intent=True)["status"],
             "accepted",
         )
         self.assertEqual(replacement_b.receive()["status"], "message")
-        replacement_a.close()
         replacement_b.close()
 
     def test_request_id_replay_returns_cached_result_and_conflicting_reuse_is_rejected(self):
