@@ -57,6 +57,9 @@ class MAbJointOrchestrator:
         self.buffer_policy = buffer_policy
         self.takeover_required = False
         self._validate_partition_policy_contract()
+        self.gateway = JointActionGateway(
+            executor, monitor, self.partition_config, clock=self.clock
+        )
         self._register_component_workers()
 
     def _validate_partition_policy_contract(self):
