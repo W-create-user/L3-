@@ -1,9 +1,13 @@
 """A05 tests for the complete acknowledged A/C/B/D message lifecycle."""
 import importlib.util
+import hashlib
 import json
 import tempfile
 import unittest
 from pathlib import Path
+from types import SimpleNamespace
+
+import numpy as np
 
 from l3_system.agents.monitoring_agent import MonitoringAgent
 from l3_system.execution import ExecutionAgent
@@ -101,6 +105,46 @@ class A05AgentMessageLifecycleTests(unittest.TestCase):
     def test_zmq_backend_routes_complete_lifecycle_and_steps_once(self):
         transport, _, result = self.run_with_transport("zmq")
         self.assert_complete_lifecycle(transport, result, "zmq")
+        self.assertTrue(transport.broker.address.startswith("inproc://"))
+
+    def test_wide_observation_uses_bounded_provenance_and_keeps_full_execution_data(self):
+        raw = np.linspace(0.0, 1.0, 1970)
+        self.adapter.observation_space = SimpleNamespace(shape=raw.shape)
+        self.adapter._obs = raw.copy()
+        transport, _, result = self.run_with_transport("local")
+        self.assert_complete_lifecycle(transport, result, "local")
+        candidate = next(row["message"] for row in transport.core.messages.values()
+                         if row["message"]["kind"] == "action_candidate")
+        data = candidate["payload"]["data"]
+        digest = hashlib.sha256(json.dumps(raw.tolist(), separators=(",", ":")).encode()).hexdigest()
+        self.assertEqual(data["observation_ref"]["shape"], [1970])
+        self.assertEqual(data["observation_ref"]["sha256"], digest)
+        self.assertNotIn("observation", data["request"])
+        execution = next(row["execution_result"] for row in result["stage_results"]
+                         if row["task_type"] == "execute_approved_action")
+        self.assertEqual(len(execution["observation"]), 1970)
+
+    def test_pause_during_final_message_exchange_prevents_native_dispatch(self):
+        transport = AgentMessageTransport()
+        self.addCleanup(transport.close)
+        paused = False
+        exchange = transport.exchange
+
+        def pause_on_final_review(sender, recipient, payload, **kwargs):
+            nonlocal paused
+            result = exchange(sender, recipient, payload, **kwargs)
+            if payload['data'].get('review_stage') == 'pre_dispatch':
+                paused = True
+            return result
+
+        transport.exchange = pause_on_final_review
+        system = MultiAgentSystem(executor=self.executor, monitor=self.monitor, message_transport=transport)
+        result = system.run_cycle(stop_requested=lambda: paused)
+        self.assertTrue(paused)
+        self.assertEqual(result['summary']['failure_reason'], 'operator_requested_pause')
+        self.assertEqual(self.adapter.step_calls, 0)
+        self.assertTrue(result['summary']['all_C_locks_released'])
+        self.assertFalse(self.executor._pending)
 
     def test_transport_rejection_fails_closed_before_any_environment_step(self):
         transport = AgentMessageTransport(backend="local")

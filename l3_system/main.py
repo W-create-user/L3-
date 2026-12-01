@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import argparse
 import copy
+import hashlib
 import json
 import time
 from datetime import datetime, timezone
@@ -59,6 +60,28 @@ def _plain(value):
     if isinstance(value, (list, tuple)):
         return [_plain(v) for v in value]
     return value
+
+
+def _observation_reference(values):
+    data = json.dumps(_plain(values), separators=(",", ":"), allow_nan=False).encode("utf-8")
+    return {"encoding": "finite-json-array", "shape": list(np.shape(values)),
+            "sha256": hashlib.sha256(data).hexdigest()}
+
+
+def _lifecycle_message_data(payload):
+    """Keep full observations in the B request and result, outside the bus frame."""
+    message = dict(payload)
+    if "observation" in message:
+        message["observation_ref"] = _observation_reference(message.pop("observation"))
+    if "request" in message:
+        request = message["request"]
+        message["observation_ref"] = _observation_reference(request["observation"])
+        message["request"] = {
+            key: request[key] for key in (
+                "schema_version", "request_id", "task_id", "subtask_id", "episode_id", "state_version", "action",
+            )
+        }
+    return message
 
 
 def configured_bids(task):
@@ -207,6 +230,9 @@ def run_control_cycle(*, goal, executor, monitor, executor_id=EXECUTOR_ID,
     def route(sender, recipient, kind, task_ref, data):
         if message_transport is None:
             return None
+        data = _lifecycle_message_data(data)
+        if kind == "stage_result":
+            data["result"] = _lifecycle_message_data(data["result"])
         task_ref = task_ref or {}
         result = message_transport.exchange(
             sender,
@@ -322,9 +348,7 @@ def run_control_cycle(*, goal, executor, monitor, executor_id=EXECUTOR_ID,
                 if executor.adapter.step_calls != before:
                     raise RuntimeError("Preparing an action advanced the environment")
                 payload = {"request": request}
-                route("B", "D", "action_candidate", execution_subtask, {
-                    "request": request, "observation": observation
-                })
+                route("B", "D", "action_candidate", execution_subtask, {"request": request})
             elif name == "safety_review":
                 review = checker(copy.deepcopy(request), copy.deepcopy(observation))
                 payload = {"safety_decision": review}
@@ -344,15 +368,15 @@ def run_control_cycle(*, goal, executor, monitor, executor_id=EXECUTOR_ID,
                 # Fresh synchronous review is bound to the original pending request.
                 final_review = checker(copy.deepcopy(request), executor.get_observation())
                 review = final_review
-                if stop_requested is not None and stop_requested():
-                    raise GoalInterrupted("operator_requested_pause")
-                if goal_cycle is not None:
-                    goal_cycle.require_dispatch()
                 route("D", "B", "safety_decision", subtask, {
                     "request_id": request.get("request_id"),
                     "review_stage": "pre_dispatch",
                     "decision": final_review,
                 })
+                if stop_requested is not None and stop_requested():
+                    raise GoalInterrupted("operator_requested_pause")
+                if goal_cycle is not None:
+                    goal_cycle.require_dispatch()
                 dispatch_started = final_review["decision"] == "pass"
                 execution = executor.execute_action(request, final_review)
                 if (execution.get("task_id") != parent["task_id"] or execution.get("subtask_id") != sid
@@ -613,6 +637,8 @@ def run_live(*, goal=None, source_dir=None, seed=1101,
                 if result["summary"]["run_status"] != "completed":
                     break
             summary = dict(results[-1]["summary"])
+            if llm_parser is not None:
+                summary.update(llm_task_id=summary["task_id"], llm_request_id=llm_parser.last_receipt["request_id"])
             summary.update({"environment": f"SMPL.{environment}", "seed": seed,
                             "scenario": scenario, "requested_cycles": cycles,
                             "finished_cycles": len(results), "total_step_calls": adapter.step_calls,

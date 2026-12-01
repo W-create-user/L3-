@@ -13,6 +13,7 @@ from l3_system.planning.llm_goal_parser import (
     CLARIFY, LLMClarificationRequired, LLMGoalParser, LLMRequestError,
 )
 from l3_system.runtime import MultiAgentSystem
+from l3_system.scheduling.agent_transport import AgentMessageTransport
 from l3_system.ui.app import create_app
 
 
@@ -65,7 +66,8 @@ def verify_native_console(parser, output):
     configs = Path(__file__).resolve().parents[1] / "configs" / "goals"
     for environment in ("AtropineEnvGym", "MAbEnvGym"):
         folder = output / environment
-        with open_environment(environment) as adapter:
+        with (open_environment(environment) as adapter,
+              AgentMessageTransport(event_path=folder / "agent_messages.jsonl") as transport):
             goal = registry = None
             if environment == "MAbEnvGym":
                 goal = json.loads((configs / "mab_public_buffer_goal.json").read_text())
@@ -73,7 +75,7 @@ def verify_native_console(parser, output):
             executor = ExecutionAgent(adapter, log_path=folder / "B.jsonl")
             executor.reset(seed=1101)
             system = MultiAgentSystem(executor=executor, monitor=build_monitor(adapter),
-                                      event_path=folder / "events.jsonl")
+                                      event_path=folder / "events.jsonl", message_transport=transport)
             client = create_app(system, environment=environment, goal=goal, registry=registry,
                                 controller="buffer-p" if goal else "reference", llm_parser=parser).test_client()
 

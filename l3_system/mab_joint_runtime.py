@@ -1,6 +1,7 @@
 """A/C/B/D research orchestration for one source-mapped mAb joint-action cycle."""
 from __future__ import annotations
 
+from copy import deepcopy
 import math
 import time
 from uuid import uuid4
@@ -40,7 +41,7 @@ class MAbJointOrchestrator:
         self.executor = executor
         self.adapter = executor.adapter
         self.monitor = monitor
-        self.partition_config = dict(partition_config)
+        self.partition_config = deepcopy(partition_config)
         self.decision = decision or DecisionAgent()
         self.clock = clock
         for name, value in (
@@ -53,14 +54,16 @@ class MAbJointOrchestrator:
         self.cycle_timeout_seconds = float(cycle_timeout_seconds)
         self.lease_duration_seconds = float(lease_duration_seconds)
         self.scheduler = scheduler or LeasedScheduler(assignment_namespace=uuid4().hex)
-        self.worker_registry = worker_registry or WorkerRegistry(heartbeat_timeout=60.0)
+        self._owns_worker_registry = worker_registry is None
+        self.worker_registry = worker_registry if worker_registry is not None else WorkerRegistry(heartbeat_timeout=60.0)
         self.buffer_policy = buffer_policy
         self.takeover_required = False
         self._validate_partition_policy_contract()
         self.gateway = JointActionGateway(
             executor, monitor, self.partition_config, clock=self.clock
         )
-        self._register_component_workers()
+        if self._owns_worker_registry:
+            self._register_component_workers()
 
     def _validate_partition_policy_contract(self):
         expected = {
@@ -109,8 +112,15 @@ class MAbJointOrchestrator:
             self.worker_registry.register(worker)
 
     def _refresh_worker_heartbeats(self, now):
-        for worker in self.worker_registry.workers.values():
-            WorkerRegistry.update(worker, heartbeat=now, load=0.0, available=True)
+        if self._owns_worker_registry:
+            for worker in self.worker_registry.workers.values():
+                WorkerRegistry.update(worker, heartbeat=now, load=worker.load, available=worker.available)
+
+    def _bids(self, task, now, *, current_winner=None):
+        return self.worker_registry.bids(
+            task, now=now, environment="MAbEnvGym", base_cost=1.0,
+            occupied=set(self.scheduler.active_agent_tasks) - {current_winner},
+        )
 
     def _propose(self, actor, local_observation, action_indices):
         if actor == "upstream":
@@ -137,9 +147,21 @@ class MAbJointOrchestrator:
         for task in plan["component_tasks"]:
             key = task["subtask_id"]
             assignment = self.scheduler.assignments.get(key)
-            if assignment and assignment.get("assignment_status") == "awarded":
+            if assignment and self.scheduler.get_task_status(task["task_id"], key) == "awarded":
                 assignments[task["constraints"]["actor_id"]] = dict(assignment)
         return assignments
+
+    def _feedback(self, actor, assignment, *, status, outcome, reason=None, exclude=False):
+        feedback = {
+            "task_id": assignment["task_id"], "subtask_id": assignment["subtask_id"],
+            "assignment_id": assignment["assignment_id"], "attempt": assignment["attempt"],
+            "winner_id": assignment["winner_id"], "execution_status": status, "outcome": outcome,
+            "failure_reason": reason, "exclude_failed_agent": exclude,
+        }
+        # Only this orchestrator can advance the model through its gateway. The
+        # caller already established a definite outcome, even if the lease aged.
+        receipt = self.scheduler.update_feedback(feedback, now=self.clock(), reconciled=True)
+        return {"actor_id": actor, "feedback": feedback, "receipt": receipt}
 
     def _safe_terminal_feedback(self, assignments, gateway_record):
         try:
@@ -161,22 +183,9 @@ class MAbJointOrchestrator:
             status, outcome = "failed", "not_executed"
             failure_reason = "safety_rejected" if gateway_record["rejected"] else gateway_record["status"]
             exclude = False if gateway_record["rejected"] else True
-        feedback_rows = []
-        for actor, assignment in assignments.items():
-            feedback = {
-                "task_id": assignment["task_id"],
-                "subtask_id": assignment["subtask_id"],
-                "assignment_id": assignment["assignment_id"],
-                "attempt": assignment["attempt"],
-                "winner_id": assignment["winner_id"],
-                "execution_status": status,
-                "outcome": outcome,
-                "failure_reason": failure_reason,
-                "exclude_failed_agent": exclude,
-            }
-            receipt = self.scheduler.update_feedback(feedback, now=self.clock())
-            feedback_rows.append({"actor_id": actor, "feedback": feedback, "receipt": receipt})
-        return feedback_rows
+        return [self._feedback(actor, assignment, status=status, outcome=outcome,
+                               reason=failure_reason, exclude=exclude)
+                for actor, assignment in assignments.items()]
 
     def run_cycle(self, *, description="执行一次 mAb 缓冲罐液位联合控制周期"):
         if self.takeover_required or self.scheduler.active_agent_tasks:
@@ -186,46 +195,43 @@ class MAbJointOrchestrator:
         cycle_id = f"{parent['task_id']}:{uuid4().hex}"
         context = self.gateway.begin(cycle_id, timeout_seconds=self.cycle_timeout_seconds)
         tasks = plan["component_tasks"]
-        task_by_subtask = {task["subtask_id"]: task for task in tasks}
         assignments = {}
         actions = {}
         feedback = []
+        discarded_assignments = []
+        awards = []
         buffer_candidate_pending = False
-        now = self.clock()
-        self._refresh_worker_heartbeats(now)
-        bids_by_subtask = {}
-        for task in tasks:
-            bids_by_subtask[task["subtask_id"]] = self.worker_registry.bids(
-                task,
-                now=now,
-                environment="MAbEnvGym",
-                base_cost=1.0,
-                occupied=set(self.scheduler.active_agent_tasks),
-            )
         try:
-            awards = self.scheduler.schedule_tasks(
-                tasks,
-                bids_by_subtask,
-                now=now,
-                lease_duration=self.lease_duration_seconds,
-            )
+            self._refresh_worker_heartbeats(self.clock())
+            self.scheduler.register_tasks(tasks)
+            for task in tasks:
+                now = self.clock()
+                awards.append(self.scheduler.schedule(
+                    task, self._bids(task, now), now=now, lease_duration=self.lease_duration_seconds,
+                ))
             assignments = self._collect_awarded_assignments(plan)
-            if len(awards) != len(tasks) or any(row["assignment_status"] != "awarded" for row in awards):
-                record = self.gateway.abort(cycle_id, reason="cnp_component_unassigned")
-                feedback, feedback_error = self._safe_terminal_feedback(assignments, record)
-                result = self._result(plan, awards, assignments, actions, feedback, record, cycle_id)
-                if feedback_error is not None:
-                    result["C_feedback_error"] = feedback_error
-                return result
-            for award in awards:
-                assignment = self.scheduler.assignment_for_execution(award, now=self.clock())
-                task = task_by_subtask[assignment["subtask_id"]]
-                actor = task["constraints"]["actor_id"]
-                if assignment["winner_id"] != actor:
-                    raise RuntimeError("CNP winner does not match the component policy binding")
-                assignments[actor] = assignment
+            if any(row["assignment_status"] != "awarded" for row in awards):
+                raise RuntimeError("cnp_component_unassigned")
             for task in tasks:
                 actor = task["constraints"]["actor_id"]
+                assignment = assignments[actor]
+                winner = assignment["winner_id"]
+                now = self.clock()
+                live_bids = self._bids(task, now, current_winner=winner)
+                if now >= assignment["lease_deadline"] or not any(bid["agent_id"] == winner for bid in live_bids):
+                    discarded_assignments.append(self._feedback(
+                        actor, assignment, status="failed", outcome="not_executed",
+                        reason="component_worker_unavailable_before_dispatch", exclude=True,
+                    ))
+                    retry = self.scheduler.retry_failed_task(
+                        task["task_id"], task["subtask_id"], [bid for bid in live_bids if bid["agent_id"] != winner],
+                        now=now, lease_duration=self.lease_duration_seconds,
+                    )
+                    awards.append(retry)
+                    if retry["assignment_status"] != "awarded":
+                        raise RuntimeError("no_replacement_component_worker")
+                    assignment = retry
+                assignments[actor] = self.scheduler.assignment_for_execution(assignment, now=self.clock())
                 local = context["local_observations"][actor]
                 action = self._propose(actor, local, task["constraints"]["action_indices"])
                 if actor == "buffer":
@@ -243,31 +249,44 @@ class MAbJointOrchestrator:
                 actions[actor] = action.tolist()
             record = self.gateway.finish(cycle_id)
         except Exception as error:
-            record = self.gateway.finish(cycle_id) if cycle_id in self.gateway._results else self.gateway.abort(
-                cycle_id, reason=f"component_orchestration_error:{type(error).__name__}"
-            )
-            if buffer_candidate_pending:
-                self.buffer_policy.commit(False)
-                buffer_candidate_pending = False
-            assignments.update(self._collect_awarded_assignments(plan))
-            feedback, feedback_error = self._safe_terminal_feedback(assignments, record)
-            result = self._result(plan, [], assignments, actions, feedback, record, cycle_id)
-            result["orchestration_error"] = type(error).__name__ + ": " + str(error)
-            if feedback_error is not None:
-                result["C_feedback_error"] = feedback_error
-            return result
+            record = self.gateway.abort(cycle_id, reason=f"component_orchestration_error:{type(error).__name__}")
+            orchestration_error = type(error).__name__ + ": " + str(error)
+        else:
+            orchestration_error = None
 
+        policy_error = None
         if buffer_candidate_pending:
-            self.buffer_policy.commit(bool(record["success"] and record["step_delta"] == 1))
+            try:
+                self.buffer_policy.commit(bool(record["success"] and record["step_delta"] == 1))
+            except Exception as error:
+                self.takeover_required = True
+                policy_error = type(error).__name__
+        post_review = None
+        if record["success"]:
+            try:
+                raw = record["execution_result"]["raw_preclip_observation"]
+                post_review = self.monitor.check_observation(raw, parent["task_id"])
+            except Exception as error:
+                post_review = {"approved": False, "reason": "preclip_state_review_failed",
+                               "error_type": type(error).__name__}
+            if post_review["approved"] is not True:
+                self.takeover_required = True
+        assignments = self._collect_awarded_assignments(plan)
         feedback, c_error = self._safe_terminal_feedback(assignments, record)
         result = self._result(plan, awards, assignments, actions, feedback, record, cycle_id)
+        result["C_discarded_assignments"] = discarded_assignments
+        result["D_post_step_review"] = post_review
+        if orchestration_error is not None:
+            result["orchestration_error"] = orchestration_error
+        if policy_error is not None:
+            result["policy_commit_error"] = policy_error
         if c_error is not None:
             result["C_feedback_error"] = c_error
         return result
 
     def _result(self, plan, awards, assignments, actions, feedback, record, cycle_id):
         c_locks_released = not bool(self.scheduler.active_agent_tasks)
-        if not c_locks_released or (record["step_delta"] != 0 and not record["success"]):
+        if not c_locks_released or record["takeover_required"]:
             self.takeover_required = True
         c_scheduler_called = any(
             task["subtask_id"] in self.scheduler.tasks for task in plan["component_tasks"]
@@ -281,7 +300,7 @@ class MAbJointOrchestrator:
         return {
             "summary": {
                 "cycle_id": cycle_id,
-                "success": bool(record["success"]),
+                "success": bool(record["success"] and not self.takeover_required),
                 "A_plan_created": True,
                 "C_scheduler_called": c_scheduler_called,
                 "C_component_tasks": len(plan["component_tasks"]),
