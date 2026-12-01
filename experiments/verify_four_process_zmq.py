@@ -126,7 +126,7 @@ def _restart_b(address, expected_message_id, results):
                 "sequence": message["payload"]["sequence"],
                 "delivery_attempt": message["delivery_attempt"],
             })
-            if expected_sequence == 1 and message["message_id"] != expected_message_id:
+            if expected_sequence == 2 and message["message_id"] != expected_message_id:
                 results.put({"role": "B-restart", "error": "redelivery_id_mismatch", "message": message})
                 return
             ack = client.ack(message["message_id"], message["delivery_id"])
