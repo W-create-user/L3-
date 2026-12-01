@@ -91,6 +91,7 @@ class MessageRouterCore:
         self.request_cache = OrderedDict()
         self.message_fingerprints = {}
         self.role_loss_events = deque(maxlen=max_dedupe_entries)
+        self.takeover_event_ids = []
         self.takeover_required = False
         self.takeover_acknowledgements = []
         self.duplicate_sends = 0
@@ -124,6 +125,7 @@ class MessageRouterCore:
             "takeover_required": True,
         }
         self.role_loss_events.append(event)
+        self.takeover_event_ids.append(event["event_id"])
         self.takeover_required = True
         return event
 
@@ -163,9 +165,10 @@ class MessageRouterCore:
                 "operator": operator.strip(),
                 "reason": reason.strip(),
                 "acknowledged_at": self.wall_clock(),
-                "events": [event["event_id"] for event in self.role_loss_events],
+                "events": list(self.takeover_event_ids),
             }
             self.takeover_acknowledgements.append(record)
+            self.takeover_event_ids.clear()
             self.takeover_required = False
             return copy.deepcopy(record)
 
@@ -180,7 +183,7 @@ class MessageRouterCore:
             removable = None
             for message_id in self.message_order:
                 record = self.messages.get(message_id)
-                if record is None or record["status"] in {"acked", "expired"}:
+                if record is None or record["status"] in {"acked", "expired", "outcome_unknown"}:
                     removable = message_id
                     break
             if removable is None:
@@ -194,11 +197,18 @@ class MessageRouterCore:
 
     def _expire_messages(self, now_mono, now_wall):
         for message_id, record in self.messages.items():
-            if record["status"] in {"acked", "expired"}:
+            if record["status"] in {"acked", "expired", "outcome_unknown"}:
                 continue
             if now_wall >= record["message"]["expires_at"]:
-                record["status"] = "expired"
-                record["expired_at"] = now_wall
+                if (record["status"] == "inflight"
+                        and record["message"].get("execution_intent") is True):
+                    record["status"] = "outcome_unknown"
+                    record["outcome_unknown_at"] = now_wall
+                    self.takeover_required = True
+                    self.takeover_event_ids.append(uuid4().hex)
+                else:
+                    record["status"] = "expired"
+                    record["expired_at"] = now_wall
                 self._remove_from_queue(record["message"]["recipient"], message_id)
         self._prune_message_history()
 
@@ -377,6 +387,8 @@ class MessageRouterCore:
             return {"status": "empty"}
 
         if operation == "ack":
+            # For execution_intent messages, the receiver must ack only after
+            # B's gateway has durably recorded the execution outcome.
             message_id = request.get("message_id")
             delivery_id = request.get("delivery_id")
             record = self.messages.get(message_id)
