@@ -153,6 +153,29 @@ class MessageRouterCore:
             self.role_loss_events.clear()
             return copy.deepcopy(events)
 
+    def reconcile_unknown_executions(self, *, operator, reason, resolution):
+        if not isinstance(operator, str) or not operator.strip():
+            raise ValueError("operator must be nonempty")
+        if not isinstance(reason, str) or not reason.strip():
+            raise ValueError("reason must be nonempty")
+        if resolution not in {"confirmed_executed", "confirmed_not_executed", "new_episode"}:
+            raise ValueError("Unsupported execution reconciliation resolution")
+        with self._lock:
+            reconciled = []
+            for message_id, record in self.messages.items():
+                if record["status"] != "outcome_unknown":
+                    continue
+                record["status"] = "reconciled"
+                record["reconciliation"] = {
+                    "operator": operator.strip(),
+                    "reason": reason.strip(),
+                    "resolution": resolution,
+                    "reconciled_at": self.wall_clock(),
+                }
+                reconciled.append(message_id)
+            self._prune_message_history()
+            return {"resolution": resolution, "message_ids": reconciled}
+
     def acknowledge_takeover(self, *, operator, reason):
         if not isinstance(operator, str) or not operator.strip():
             raise ValueError("operator must be nonempty")
@@ -161,6 +184,15 @@ class MessageRouterCore:
         with self._lock:
             if not self.takeover_required:
                 raise MessageBusError("No pending transport takeover")
+            unresolved = [
+                message_id for message_id, row in self.messages.items()
+                if row["status"] == "outcome_unknown"
+            ]
+            if unresolved:
+                raise MessageBusError(
+                    "Unknown execution outcomes must be reconciled before takeover acknowledgement: "
+                    + ", ".join(unresolved)
+                )
             record = {
                 "operator": operator.strip(),
                 "reason": reason.strip(),
@@ -183,7 +215,7 @@ class MessageRouterCore:
             removable = None
             for message_id in self.message_order:
                 record = self.messages.get(message_id)
-                if record is None or record["status"] in {"acked", "expired", "outcome_unknown"}:
+                if record is None or record["status"] in {"acked", "expired", "reconciled"}:
                     removable = message_id
                     break
             if removable is None:
@@ -197,7 +229,7 @@ class MessageRouterCore:
 
     def _expire_messages(self, now_mono, now_wall):
         for message_id, record in self.messages.items():
-            if record["status"] in {"acked", "expired", "outcome_unknown"}:
+            if record["status"] in {"acked", "expired", "outcome_unknown", "reconciled"}:
                 continue
             if now_wall >= record["message"]["expires_at"]:
                 if (record["status"] == "inflight"
@@ -367,7 +399,7 @@ class MessageRouterCore:
             queue = self.queues[role]
             for message_id in tuple(queue):
                 record = self.messages.get(message_id)
-                if record is None or record["status"] in {"acked", "expired", "outcome_unknown"}:
+                if record is None or record["status"] in {"acked", "expired", "outcome_unknown", "reconciled"}:
                     continue
                 if record["message"].get("execution_intent") is True and self.takeover_required:
                     continue
@@ -463,6 +495,7 @@ class MessageRouterCore:
                 "acked_messages": sum(row["status"] == "acked" for row in self.messages.values()),
                 "expired_messages": sum(row["status"] == "expired" for row in self.messages.values()),
                 "outcome_unknown_messages": sum(row["status"] == "outcome_unknown" for row in self.messages.values()),
+                "reconciled_execution_messages": sum(row["status"] == "reconciled" for row in self.messages.values()),
                 "duplicate_sends": self.duplicate_sends,
                 "duplicate_acks": self.duplicate_acks,
                 "takeover_required": self.takeover_required,
