@@ -1,10 +1,11 @@
 {
   "schema_version": "L3-C04-ZMQ-Evidence/1.0",
   "review_date": "2026-12-01",
-  "source_commit": "18c4b28a0af29d32314567115009b3601eca4305",
+  "source_commit": "c3994aab7372196fae574ea18f39d82ec920e014",
   "workflow": {
-    "run_id": 46630597514,
-    "url": "https://github.com/W-create-user/L3-/actions/runs/46630597514",
+    "name": "Verify four-agent prototype",
+    "run_id": 46631431127,
+    "url": "https://github.com/W-create-user/L3-/actions/runs/46631431127",
     "status": "completed",
     "conclusion": "success",
     "jobs": {
@@ -17,21 +18,26 @@
   },
   "artifacts": [
     {
-      "id": 15477334129,
+      "id": 15479870136,
       "name": "c-public-acceptance",
-      "size_bytes": 1384026,
-      "sha256": "461b5d2c9ba8f4ff3707709a6ae9fe5c075aa873f8bc02f84271b67e6ff1f2c2"
+      "size_bytes": 1383926,
+      "sha256": "346a8ca7e641b3a7c5a4fcc66d8a6448b4adbc4578372adfe492e3b9b95af4ae"
     },
     {
-      "id": 15477748637,
+      "id": 15479054059,
       "name": "b03-b04-mab-control-evidence",
-      "size_bytes": 8540226,
-      "sha256": "0d2a216de5854eaaa8880306f5ce80d8bb4d0cc5149f4eb251f23afbb368ee40"
+      "size_bytes": 8540242,
+      "sha256": "8fc40381b57f4fffe84d590f64854e1f21e255f98e07e90102f912a29438960e"
     }
   ],
   "four_process_zmq": {
     "success": true,
-    "role_processes": ["A", "B", "C", "D"],
+    "role_processes": [
+      "A",
+      "B",
+      "C",
+      "D"
+    ],
     "independent_role_process_count": 4,
     "messages_accepted": 8,
     "duplicate_send_attempts_suppressed": 8,
@@ -45,7 +51,12 @@
   },
   "cross_process_gateway_review": {
     "success": true,
-    "role_processes": ["A", "B", "C", "D"],
+    "role_processes": [
+      "A",
+      "B",
+      "C",
+      "D"
+    ],
     "A_duplicate_execution_message_suppressed": true,
     "B_joint_gateway_steps": 1,
     "D_separate_process_review": "pass",
@@ -82,9 +93,14 @@
   ],
   "separate_c10_reproducibility_audit": {
     "c10_acceptance_status": "passed",
-    "rebuilt_weight_sha256": "6f35629b61148b3f17d97537a5355ab5652c2401dca0679f66c40c1b61d0074d",
-    "archived_reference_weight_sha256": "577f457e0fb252916264c0bb674569854a7782e026489afb201d97a868bde602",
-    "hashes_equal": false,
-    "note": "C10 checks passed, but byte-identical training-weight reproduction is not established; investigate separately."
+    "latest_run": 46631431127,
+    "latest_rebuilt_weight_sha256": "577f457e0fb252916264c0bb674569854a7782e026489afb201d97a868bde602",
+    "latest_archived_reference_weight_sha256": "577f457e0fb252916264c0bb674569854a7782e026489afb201d97a868bde602",
+    "latest_hashes_equal": true,
+    "prior_run": 46630597514,
+    "prior_rebuilt_weight_sha256": "6f35629b61148b3f17d97537a5355ab5652c2401dca0679f66c40c1b61d0074d",
+    "prior_archived_reference_weight_sha256": "577f457e0fb252916264c0bb674569854a7782e026489afb201d97a868bde602",
+    "prior_hashes_equal": false,
+    "note": "Latest run matches the archived digest; an earlier passing run did not. Repeat the same frozen commit to establish stable byte-level reproducibility."
   }
 }
