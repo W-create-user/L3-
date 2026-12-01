@@ -209,7 +209,7 @@ def _a_process(address, barrier, registered, results, message_id):
 def _c_process(address, barrier, registered, results):
     client = ZmqMessageClient("C", address, timeout_ms=3000, max_retries=2)
     try:
-        if not _register(client, results):
+        if not _register(client, registered):
             return
         if not barrier.wait(10.0):
             raise TimeoutError("C start barrier timeout")
@@ -235,7 +235,7 @@ def _c_process(address, barrier, registered, results):
 def _d_process(address, barrier, registered, results):
     client = ZmqMessageClient("D", address, timeout_ms=3000, max_retries=2)
     try:
-        if not _register(client, results):
+        if not _register(client, registered):
             return
         if not barrier.wait(10.0):
             raise TimeoutError("D start barrier timeout")
@@ -282,7 +282,7 @@ def _d_process(address, barrier, registered, results):
 def _b_process(address, barrier, registered, results, gateway_log):
     client = ZmqMessageClient("B", address, timeout_ms=3000, max_retries=2)
     try:
-        if not _register(client, results):
+        if not _register(client, registered):
             return
         if not barrier.wait(10.0):
             raise TimeoutError("B start barrier timeout")
