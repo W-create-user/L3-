@@ -75,6 +75,13 @@ class MultiAgentSystem:
             raise TypeError("transport_router must expose drain_role_loss_events()")
         self.transport_router = transport_router
         events = transport_router.drain_role_loss_events()
+        if getattr(transport_router, "takeover_required", False):
+            pending = getattr(transport_router, "pending_takeover_events", None)
+            if not callable(pending):
+                raise TypeError("A takeover latch requires pending_takeover_events() for fail-closed supervision")
+            events = pending()
+            if not events:
+                raise RuntimeError("Transport takeover latch has no traceable supervision event")
         handled = [self.handle_transport_event(event) for event in events]
         return {
             "events_consumed": len(events),
