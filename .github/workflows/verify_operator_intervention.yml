@@ -1,5 +1,11 @@
 name: Native SMPL operator intervention
 on:
+  push:
+    branches: [main, 'codex/**']
+    paths:
+      - 'l3_system/**'
+      - 'experiments/verify_operator_interruption.py'
+      - '.github/workflows/verify_operator_intervention.yml'
   pull_request:
     paths:
       - 'l3_system/**'
