@@ -70,6 +70,12 @@ class MAbJointOrchestrator:
         }
         if self.adapter.metadata.get("environment_id") != "MAbEnvGym":
             raise ValueError("MAbJointOrchestrator requires MAbEnvGym")
+        if (self.partition_config.get("training_enabled") is not False
+                or self.partition_config.get("C05_contract_confirmed") is not False
+                or self.partition_config.get("production_acceptance") is not False):
+            raise ValueError("This orchestrator is research-only and cannot enable learning or production acceptance")
+        if getattr(self.buffer_policy, "adapter", None) is not self.adapter:
+            raise ValueError("Buffer PI policy must be bound to the same live mAb adapter")
         if set(row["actor_id"] for row in self.partition_config["partitions"]) != set(expected):
             raise ValueError("Expected upstream, buffer and capture process-unit partitions")
         for row in self.partition_config["partitions"]:
