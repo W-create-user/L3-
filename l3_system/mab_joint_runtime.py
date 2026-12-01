@@ -178,7 +178,7 @@ class MAbJointOrchestrator:
             feedback_rows.append({"actor_id": actor, "feedback": feedback, "receipt": receipt})
         return feedback_rows
 
-    def run_cycle(self, *, description="将 mAb 缓冲罐液位恢复至目标区间"):
+    def run_cycle(self, *, description="执行一次 mAb 缓冲罐液位联合控制周期"):
         if self.takeover_required or self.scheduler.active_agent_tasks:
             raise RuntimeError("Outstanding C assignments or uncertain execution require reconciliation")
         plan = self.decision.create_mab_component_plan(self.partition_config, description=description)
