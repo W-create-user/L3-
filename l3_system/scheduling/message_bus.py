@@ -132,6 +132,8 @@ class MessageRouterCore:
         return event
 
     def _active_session(self, role, session_id, now):
+        if not isinstance(role, str):
+            return None
         session = self.sessions.get(role)
         if not session or not session["active"] or session["session_id"] != session_id:
             return None
@@ -174,7 +176,7 @@ class MessageRouterCore:
             raise ValueError("operator must be nonempty")
         if not isinstance(reason, str) or not reason.strip():
             raise ValueError("reason must be nonempty")
-        if resolution not in {"confirmed_executed", "confirmed_not_executed", "new_episode"}:
+        if not isinstance(resolution, str) or resolution not in {"confirmed_executed", "confirmed_not_executed", "new_episode"}:
             raise ValueError("Unsupported execution reconciliation resolution")
         if resolution == "new_episode":
             if not isinstance(new_episode_id, str) or not new_episode_id.strip():
@@ -327,7 +329,7 @@ class MessageRouterCore:
         if message.get("sender") != sender:
             raise ValueError("message sender does not match registered role")
         recipient = message.get("recipient")
-        if recipient not in self.roles:
+        if not isinstance(recipient, str) or recipient not in self.roles:
             raise ValueError("unknown message recipient")
         if type(message.get("attempt")) is not int or message["attempt"] < 1:
             raise ValueError("attempt must be a positive integer")
@@ -368,7 +370,7 @@ class MessageRouterCore:
         operation = request.get("operation")
         role = request.get("role")
         if operation == "register":
-            if role not in self.roles:
+            if not isinstance(role, str) or role not in self.roles:
                 return {"status": "unknown_role"}
             current = self.sessions.get(role)
             if current and current["active"]:
@@ -480,6 +482,8 @@ class MessageRouterCore:
             # B's gateway has durably recorded the execution outcome.
             message_id = request.get("message_id")
             delivery_id = request.get("delivery_id")
+            if not isinstance(message_id, str) or not isinstance(delivery_id, str):
+                return {"status": "invalid_ack"}
             record = self.messages.get(message_id)
             if record is None:
                 return {"status": "unknown_message"}
