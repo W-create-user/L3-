@@ -20,6 +20,7 @@ from l3_system.adapters.assignment_adapter import assert_winner, build_b_task
 from l3_system.adapters.b_to_d_adapter import make_d_safety_checker
 from l3_system.adapters.feedback_adapter import execution_result_to_feedback
 from l3_system.execution import EnvironmentAdapter, ExecutionAgent
+from l3_system.scheduling.worker_registry import Worker, WorkerRegistry
 
 OWNER_BY_TASK = {
     "collect_observation": EXECUTOR_ID,
@@ -49,10 +50,54 @@ def _plain(value):
 
 
 def configured_bids(task):
-    """Only the installed, capable role bids; no fictitious backup worker."""
+    """Compatibility helper for legacy bid fixtures; not the default runtime source."""
     return [{"task_id": task["task_id"], "subtask_id": task["subtask_id"],
              "agent_id": OWNER_BY_TASK[task["task_type"]],
              "estimated_cost": 1.0, "capability_match": 1.0, "load": 0.0}]
+
+
+def build_installed_role_registry(environment, *, now=None, heartbeat_timeout=30.0):
+    """Build bids only from installed logical role owners for this environment.
+
+    This is a software-role registry, not a claim about physical equipment or
+    hardware telemetry. Callers may inject a live registry with measured load,
+    availability and heartbeat data.
+    """
+    if not isinstance(environment, str) or not environment.strip():
+        raise ValueError("environment must be a nonempty environment identifier")
+    if now is None:
+        now = time.monotonic()
+    registry = WorkerRegistry(heartbeat_timeout=heartbeat_timeout)
+    capabilities = {}
+    for task_type, worker_id in OWNER_BY_TASK.items():
+        capabilities.setdefault(worker_id, set()).add(task_type)
+    for worker_id, task_types in sorted(capabilities.items()):
+        registry.register(Worker(
+            worker_id=worker_id,
+            capabilities=frozenset(task_types),
+            environments=frozenset({environment}),
+            cost_factor=1.0,
+            heartbeat=float(now),
+            load=0.0,
+            available=True,
+        ))
+    return registry
+
+
+def registry_bid_provider(registry, environment, *, clock=None):
+    """Return current CNP bids from registry state; no synthetic backup bids."""
+    if not isinstance(registry, WorkerRegistry):
+        raise TypeError("registry must be a WorkerRegistry")
+    if not isinstance(environment, str) or not environment.strip():
+        raise ValueError("environment must be a nonempty environment identifier")
+
+    def provide(task):
+        current_time = time.monotonic() if clock is None else clock()
+        return registry.bids(
+            task, now=float(current_time), environment=environment,
+            base_cost=1.0, occupied=set(),
+        )
+    return provide
 
 
 class NoAvailableWorker(RuntimeError):
@@ -70,8 +115,8 @@ def _default_action_generator(observation, action_space, attempt=0):
 
 def run_control_cycle(*, goal, executor, monitor, executor_id=EXECUTOR_ID,
                       scheduler=None, decision=None, action_generator=None, event_path=None,
-                      goal_cycle=None, bid_provider=None, llm_parser=None, stop_requested=None,
-                      llm_read_only=False):
+                      goal_cycle=None, bid_provider=None, worker_registry=None,
+                      llm_parser=None, stop_requested=None, llm_read_only=False):
     """Run one HTN chain. Every awarded stage returns terminal feedback to C.
 
     B owns pending ActionRequests and invalidates them on use/reset. D reviews
@@ -110,6 +155,15 @@ def run_control_cycle(*, goal, executor, monitor, executor_id=EXECUTOR_ID,
     tasks = convert_subtasks_for_c(parent)
     scheduler = scheduler if scheduler is not None else SchedulingAgent()
     scheduler.register_tasks(tasks)
+    if bid_provider is not None and worker_registry is not None:
+        raise ValueError("Supply bid_provider or worker_registry, not both")
+    registry = worker_registry or build_installed_role_registry(
+        metadata.get("environment_id", "AtropineEnvGym")
+    )
+    effective_bid_provider = (
+        bid_provider if bid_provider is not None
+        else registry_bid_provider(registry, metadata.get("environment_id", "AtropineEnvGym"))
+    )
     checker = make_d_safety_checker(monitor)
     is_mab = metadata.get("environment_id") == "MAbEnvGym"
     if action_generator is not None:
@@ -151,7 +205,12 @@ def run_control_cycle(*, goal, executor, monitor, executor_id=EXECUTOR_ID,
             if sid not in {t["subtask_id"] for t in scheduler.ready_tasks()}:
                 raise DependencyBlocked("HTN dependency not completed")
             collecting_bids = True
-            bids = (configured_bids if bid_provider is None else bid_provider)(task)
+            # Preserve the legacy fixture seam used by older fault tests,
+            # while the actual default bid values are sourced from WorkerRegistry.
+            if bid_provider is None and worker_registry is None and not configured_bids(task):
+                bids = []
+            else:
+                bids = effective_bid_provider(task)
             collecting_bids = False
             awarded = scheduler.schedule(task, bids)
             if awarded["assignment_status"] == "unassigned":
@@ -305,8 +364,12 @@ def run_control_cycle(*, goal, executor, monitor, executor_id=EXECUTOR_ID,
         "step_calls": executor.adapter.step_calls, "step_delta": executor.adapter.step_calls - before,
         "step_count": executor.adapter.step_count, "executor_id": executor_id,
         "d_demo_mode": monitor.demo_mode, "bids_are_live": False,
-        "bids_note": ("Caller-supplied bids; execution is limited to the installed role owners."
-                      if bid_provider is not None else "One installed capable worker per role; local deterministic bids."),
+        "bids_source": "caller" if bid_provider is not None else "WorkerRegistry",
+        "bids_note": (
+            "Caller-supplied bids; execution remains limited to installed role owners."
+            if bid_provider is not None else
+            "Registry-backed logical role bids; heartbeat/load/availability are software state, not hardware telemetry."
+        ),
         "all_C_locks_released": not scheduler.active_agent_tasks,
         "controller_note": controller_note,
         "r03_enabled": getattr(getattr(monitor, "process_rules", None), "enabled", False),
@@ -353,7 +416,7 @@ def execute_awarded_subtask(*, parent_task, c_task, assignment, scheduler,
 def run_live(*, goal="执行一次仿真控制任务", source_dir=None, seed=1101,
              max_steps=60, output_dir=None, cycles=1, scenario="normal",
              environment="AtropineEnvGym", goal_spec=None, goal_registry=None, timeout_seconds=None,
-             bid_provider=None, controller="reference", process_rules=None,
+             bid_provider=None, worker_registry=None, controller="reference", process_rules=None,
              allow_experimental_rules=False, llm_intent=False):
     if type(cycles) is not int or cycles < 1:
         raise ValueError("cycles must be a positive integer")
@@ -386,8 +449,11 @@ def run_live(*, goal="执行一次仿真控制任务", source_dir=None, seed=110
             executor = ExecutionAgent(adapter, log_path=out / "B_events.jsonl")
             executor.reset(seed=seed)
             from l3_system.runtime import MultiAgentSystem
-            system = MultiAgentSystem(executor=executor, monitor=monitor,
-                                      event_path=out / "events.jsonl", bid_provider=bid_provider)
+            system = MultiAgentSystem(
+                executor=executor, monitor=monitor,
+                event_path=out / "events.jsonl", bid_provider=bid_provider,
+                worker_registry=worker_registry,
+            )
             results = []
             if goal_spec is not None:
                 from l3_system.planning.goal_runtime import run_numeric_goal
