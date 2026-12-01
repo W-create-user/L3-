@@ -138,6 +138,16 @@ class LocalMessageBusTests(unittest.TestCase):
         blocked = send_task(self.a, message_id="blocked-action", execution_intent=True)
         self.assertEqual(blocked["status"], "takeover_required")
 
+        with self.assertRaisesRegex(Exception, "must be reconciled"):
+            self.core.acknowledge_takeover(
+                operator="human-operator", reason="attempted resume before execution reconciliation"
+            )
+        reconciliation = self.core.reconcile_unknown_executions(
+            operator="human-operator",
+            reason="independent state ledger confirmed no environment step occurred",
+            resolution="confirmed_not_executed",
+        )
+        self.assertEqual(reconciliation["message_ids"], [delivered["message_id"]])
         audit = self.core.acknowledge_takeover(
             operator="human-operator", reason="reconciled B process loss and unknown execution"
         )
