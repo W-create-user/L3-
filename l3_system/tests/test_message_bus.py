@@ -177,6 +177,24 @@ class LocalMessageBusTests(unittest.TestCase):
         )
         replacement_b.close()
 
+    def test_malformed_role_recipient_and_ack_ids_fail_closed(self):
+        invalid_recipient = self.a.send(
+            ["B"],
+            {"command": "inspect"},
+            kind="task",
+            task_id="task-invalid",
+            correlation_id="corr-invalid",
+        )
+        self.assertEqual(invalid_recipient["status"], "invalid_message")
+        self.assertEqual(self.b.ack(["m-1"], "delivery")["status"], "invalid_ack")
+        bad_role = self.core.handle({
+            "request_id": "bad-role-register",
+            "operation": "register",
+            "role": ["A"],
+            "session_id": None,
+        })
+        self.assertEqual(bad_role["status"], "unknown_role")
+
     def test_request_id_replay_returns_cached_result_and_conflicting_reuse_is_rejected(self):
         request = {
             "request_id": "fixed-request",
