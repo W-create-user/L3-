@@ -171,6 +171,10 @@ class MultiAgentSystem:
         if not review['approved']:
             raise RuntimeError('Observation validation failed; takeover remains active')
         if router is not None and getattr(router, "takeover_required", False):
+            if reset:
+                router.reconcile_unknown_executions(
+                    operator=operator, reason=reason, resolution="new_episode"
+                )
             router.acknowledge_takeover(operator=operator, reason=reason)
         self._transition('autonomous', 'human_confirmed_resume', operator=operator,
                          note=reason, new_episode=reset)
