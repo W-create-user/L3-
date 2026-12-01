@@ -21,7 +21,7 @@ def main():
              'comparison_scope':'separate hybrid research result; not a pure buffer-MPC-vs-PI optimization comparison'}
     try:
         with (a.output/'runtime_stdout.log').open('w') as log,contextlib.redirect_stdout(log):
-            config=json.loads((ROOT/'configs/controllers/mab_buffer_pi.json').read_text());registry=json.loads((ROOT/'configs/environments/mab_physical_registry.json').read_text())
+            config=json.loads((ROOT/'configs/controllers/mab_buffer_pi.json').read_text());registry=json.loads((ROOT/'configs/goals/mab_public_buffer_registry.json').read_text())
             with MAbAdapter(max_steps=12) as adapter:
                 state=adapter._env.steady_observations.copy();state[17]+=.3/adapter._xscale[17]
                 adapter.reset(seed=1610,initial_state=state)
