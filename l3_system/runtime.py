@@ -30,6 +30,7 @@ class MultiAgentSystem:
         self.state = 'autonomous'
         self.transitions = []
         self.history = []
+        self.transport_router = None
 
     def _transition(self, state, reason, **context):
         record = {'timestamp': datetime.now(timezone.utc).isoformat(),
@@ -42,8 +43,49 @@ class MultiAgentSystem:
         self.transitions.append(record)
         self.state = state
 
+    def handle_transport_event(self, event):
+        """Convert a transport-loss/unknown-execution event into a human takeover request."""
+        if not isinstance(event, dict) or event.get("takeover_required") is not True:
+            raise ValueError("A takeover-required transport event is required")
+        if event.get("event") not in {"agent_lost", "execution_outcome_unknown"}:
+            raise ValueError("Unsupported transport supervision event")
+        role = event.get("role")
+        if role not in {"A", "B", "C", "D"}:
+            raise ValueError("Transport event must identify A, B, C or D")
+        if self.state != "takeover_requested":
+            self._transition(
+                "takeover_requested",
+                "agent_transport_lost" if event["event"] == "agent_lost"
+                else "execution_result_unknown",
+                agent_role=role,
+                transport_event_id=event.get("event_id"),
+                message_id=event.get("message_id"),
+                transport_reason=event.get("reason"),
+            )
+        return {
+            "system_state": self.state,
+            "takeover_required": True,
+            "agent_role": role,
+            "transport_event_id": event.get("event_id"),
+        }
+
+    def consume_transport_events(self, transport_router):
+        """Poll the message router and latch any supervision event into the runtime state."""
+        if not callable(getattr(transport_router, "drain_role_loss_events", None)):
+            raise TypeError("transport_router must expose drain_role_loss_events()")
+        self.transport_router = transport_router
+        events = transport_router.drain_role_loss_events()
+        handled = [self.handle_transport_event(event) for event in events]
+        return {
+            "events_consumed": len(events),
+            "system_state": self.state,
+            "takeover_requests": handled,
+        }
+
     def run_cycle(self, goal='执行一次仿真控制任务', *, action_generator=None, goal_cycle=None, llm_parser=None):
         from l3_system.main import run_control_cycle
+        if self.transport_router is not None:
+            self.consume_transport_events(self.transport_router)
         if self.state != 'autonomous':
             raise RuntimeError('Human confirmation is required before another cycle')
         attempts = []
@@ -59,7 +101,11 @@ class MultiAgentSystem:
                     **({"llm_parser": llm_parser} if llm_parser is not None else {}))
                 attempts.append(result)
                 self.history.append(result)
+                if self.transport_router is not None:
+                    self.consume_transport_events(self.transport_router)
                 summary = result['summary']
+                if self.state == 'takeover_requested':
+                    break
                 result['parent_plan_id'] = attempts[-2]['summary']['task_id'] if len(attempts) > 1 else None
                 result['root_plan_id'] = attempts[0]['summary']['task_id']
                 if summary['run_status'] == 'completed':
@@ -94,12 +140,15 @@ class MultiAgentSystem:
         result['recovery_attempts'] = attempts[:-1]
         return result
 
-    def resume(self, *, operator, reason, reset=False, seed=1101):
+    def resume(self, *, operator, reason, reset=False, seed=1101, transport_router=None):
         """Explicit simulated human acknowledgement; never executes a control action.
 
         reset=True starts a NEW simulation episode and is recorded as such.
         Acknowledgement alone cannot make an invalid/unready environment ready.
         """
+        router = transport_router or self.transport_router
+        if router is not None:
+            self.consume_transport_events(router)
         if self.state != 'takeover_requested':
             raise RuntimeError('No pending takeover request')
         if any(not isinstance(x, str) or not x.strip() for x in (operator, reason)):
@@ -121,6 +170,8 @@ class MultiAgentSystem:
         review = self.monitor.check_observation(self.executor.get_observation())
         if not review['approved']:
             raise RuntimeError('Observation validation failed; takeover remains active')
+        if router is not None and getattr(router, "takeover_required", False):
+            router.acknowledge_takeover(operator=operator, reason=reason)
         self._transition('autonomous', 'human_confirmed_resume', operator=operator,
                          note=reason, new_episode=reset)
         return {'system_state': self.state, 'new_episode': reset}
