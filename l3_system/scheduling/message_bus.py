@@ -196,6 +196,12 @@ class MessageRouterCore:
                     "Unknown execution outcomes must be reconciled before takeover acknowledgement: "
                     + ", ".join(unresolved)
                 )
+            offline = sorted(role for role in self.roles if not self._role_is_active(role, self.clock()))
+            if offline:
+                raise MessageBusError(
+                    "All required agent roles must be registered before takeover acknowledgement: "
+                    + ", ".join(offline)
+                )
             record = {
                 "operator": operator.strip(),
                 "reason": reason.strip(),
