@@ -77,6 +77,9 @@ class TransportTakeoverBridgeTests(unittest.TestCase):
         })
         self.clock.advance(0.6)
         self.router.sweep()
+        # A separate observer may drain the transient queue; the runtime must
+        # still recover the unacknowledged supervision event from its history.
+        self.assertEqual(len(self.router.drain_role_loss_events()), 1)
         result = self.system.consume_transport_events(self.router)
         self.assertEqual(result["events_consumed"], 1)
         self.assertEqual(result["system_state"], "takeover_requested")
