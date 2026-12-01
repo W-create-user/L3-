@@ -249,6 +249,7 @@ class MessageRouterCore:
             }
             self.takeover_acknowledgements.append(record)
             self.takeover_event_ids.clear()
+            self.role_loss_events.clear()
             self.takeover_required = False
             return copy.deepcopy(record)
 
