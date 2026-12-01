@@ -21,6 +21,8 @@ from l3_system.adapters.b_to_d_adapter import make_d_safety_checker
 from l3_system.adapters.feedback_adapter import execution_result_to_feedback
 from l3_system.execution import EnvironmentAdapter, ExecutionAgent
 from l3_system.scheduling.worker_registry import Worker, WorkerRegistry
+from l3_system.scheduling.message_bus import MessageBusError
+from l3_system.scheduling.transport import TransportError, TransportTimeout
 
 OWNER_BY_TASK = {
     "collect_observation": EXECUTOR_ID,
@@ -34,6 +36,13 @@ OWNER_BY_TASK = {
     "safety_review": "MonitoringAgent-01",
     "execute_approved_action": EXECUTOR_ID,
     "verify_result": "DecisionAgent-01",
+}
+
+
+ROLE_BY_AGENT = {
+    EXECUTOR_ID: "B",
+    "DecisionAgent-01": "A",
+    "MonitoringAgent-01": "D",
 }
 
 
@@ -116,7 +125,8 @@ def _default_action_generator(observation, action_space, attempt=0):
 def run_control_cycle(*, goal, executor, monitor, executor_id=EXECUTOR_ID,
                       scheduler=None, decision=None, action_generator=None, event_path=None,
                       goal_cycle=None, bid_provider=None, worker_registry=None,
-                      llm_parser=None, stop_requested=None, llm_read_only=False):
+                      message_transport=None, llm_parser=None, stop_requested=None,
+                      llm_read_only=False):
     """Run one HTN chain. Every awarded stage returns terminal feedback to C.
 
     B owns pending ActionRequests and invalidates them on use/reset. D reviews
@@ -186,6 +196,44 @@ def run_control_cycle(*, goal, executor, monitor, executor_id=EXECUTOR_ID,
         if event_file:
             with event_file.open("a", encoding="utf-8") as stream:
                 stream.write(json.dumps(record, ensure_ascii=False, allow_nan=False) + "\n")
+    correlation_id = uuid4().hex
+    transport_trace_start = len(message_transport.trace) if message_transport is not None else 0
+    if message_transport is not None:
+        message_transport.assert_ready()
+
+    def route(sender, recipient, kind, task_ref, data):
+        if message_transport is None:
+            return None
+        task_ref = task_ref or {}
+        result = message_transport.exchange(
+            sender,
+            recipient,
+            {
+                "schema_version": "L3-AgentMessage/1.0",
+                "environment_id": metadata.get("environment_id", "unknown"),
+                "stage": kind,
+                "data": _plain(data),
+            },
+            kind=kind,
+            task_id=parent["task_id"],
+            subtask_id=task_ref.get("subtask_id"),
+            attempt=int(task_ref.get("attempt", 1)),
+            episode_id=metadata.get("episode_id"),
+            state_version=int(getattr(executor.adapter, "state_version", 0)),
+            correlation_id=correlation_id,
+            execution_intent=False,
+        )
+        emit(
+            "agent_message_routed",
+            sender=sender,
+            recipient=recipient,
+            kind=kind,
+            message_id=result["message"]["message_id"],
+            correlation_id=correlation_id,
+            ack_status=result["ack"]["status"],
+        )
+        return result
+
     if llm_receipt is not None:
         emit("llm_intent_structured", task_source=parent.get("source"),
              reasoning_receipt=llm_receipt)
@@ -201,9 +249,14 @@ def run_control_cycle(*, goal, executor, monitor, executor_id=EXECUTOR_ID,
         status, reason, payload = "completed", None, {}
         dispatch_started = False
         collecting_bids = False
+        assignment = None
+        owner_role = None
         try:
             if sid not in {t["subtask_id"] for t in scheduler.ready_tasks()}:
                 raise DependencyBlocked("HTN dependency not completed")
+            route("A", "C", "task_announcement", task, {
+                "task": task, "parent_task_id": parent["task_id"], "goal": str(goal)
+            })
             collecting_bids = True
             # Preserve the legacy fixture seam used by older fault tests,
             # while the actual default bid values are sourced from WorkerRegistry.
@@ -227,6 +280,15 @@ def run_control_cycle(*, goal, executor, monitor, executor_id=EXECUTOR_ID,
                 goal_cycle.require_ready(name)
             emit("assignment_awarded", subtask_id=sid, task_type=name,
                  bids=bids, assignment=assignment, ranked_bids=awarded.get("ranked_bids", []))
+            owner_role = ROLE_BY_AGENT.get(assignment["winner_id"])
+            if owner_role is None:
+                raise ValueError("Awarded agent has no A/B/C/D role mapping")
+            route("C", "A", "assignment_awarded", task, {
+                "assignment": assignment, "ranked_bids": awarded.get("ranked_bids", [])
+            })
+            route("C", owner_role, "task_dispatch", task, {
+                "assignment": assignment, "task_type": name
+            })
             if name == "collect_observation":
                 count = executor.adapter.step_calls
                 observation = executor.get_observation()
@@ -257,9 +319,17 @@ def run_control_cycle(*, goal, executor, monitor, executor_id=EXECUTOR_ID,
                 if executor.adapter.step_calls != before:
                     raise RuntimeError("Preparing an action advanced the environment")
                 payload = {"request": request}
+                route("B", "D", "action_candidate", execution_subtask, {
+                    "request": request, "observation": observation
+                })
             elif name == "safety_review":
                 review = checker(copy.deepcopy(request), copy.deepcopy(observation))
                 payload = {"safety_decision": review}
+                route("D", "B", "safety_decision", execution_subtask or subtask, {
+                    "request_id": request.get("request_id") if request else None,
+                    "review_stage": "preflight",
+                    "decision": review,
+                })
                 if review["decision"] != "pass":
                     status, reason = "failed", "safety_rejected"
                     execution = executor.reject_action_request(request, review)
@@ -275,6 +345,11 @@ def run_control_cycle(*, goal, executor, monitor, executor_id=EXECUTOR_ID,
                     raise GoalInterrupted("operator_requested_pause")
                 if goal_cycle is not None:
                     goal_cycle.require_dispatch()
+                route("D", "B", "safety_decision", subtask, {
+                    "request_id": request.get("request_id"),
+                    "review_stage": "pre_dispatch",
+                    "decision": final_review,
+                })
                 dispatch_started = final_review["decision"] == "pass"
                 execution = executor.execute_action(request, final_review)
                 if (execution.get("task_id") != parent["task_id"] or execution.get("subtask_id") != sid
@@ -287,6 +362,15 @@ def run_control_cycle(*, goal, executor, monitor, executor_id=EXECUTOR_ID,
                 if execution.get("execution_status") == "rejected":
                     reason = "safety_rejected"
                 payload = {"execution_result": execution}
+                route("B", "C", "execution_feedback", subtask, {
+                    "request_id": execution.get("request_id"),
+                    "execution_status": execution.get("execution_status"),
+                    "success": execution.get("success"),
+                    "executed": execution.get("executed"),
+                    "state_version": execution.get("state_version"),
+                    "step_count": executor.adapter.step_count,
+                    "failure_reason": reason,
+                })
             elif name == "verify_result":
                 if not (execution and execution.get("request_id") == request["request_id"]
                         and execution.get("state_version") == executor.adapter.state_version
@@ -309,6 +393,10 @@ def run_control_cycle(*, goal, executor, monitor, executor_id=EXECUTOR_ID,
                            "state_review": state_review}
             else:
                 raise ValueError(f"Unsupported HTN stage: {name}")
+            if name != "execute_approved_action":
+                route(owner_role, "C", "stage_result", subtask, {
+                    "task_type": name, "execution_status": status, "result": payload
+                })
             if goal_cycle is not None and status == "completed":
                 goal_cycle.complete(name)
         except Exception as exc:
@@ -325,6 +413,8 @@ def run_control_cycle(*, goal, executor, monitor, executor_id=EXECUTOR_ID,
                 reason = "no_resource"
             elif isinstance(exc, DependencyBlocked):
                 reason = "dependency_blocked"
+            elif isinstance(exc, (MessageBusError, TransportError, TransportTimeout)):
+                reason = "message_timeout"
             else:
                 reason = "safety_review_error" if name == "safety_review" else "module_error"
             payload = {"exception_type": type(exc).__name__, "exception": str(exc)}
@@ -336,6 +426,11 @@ def run_control_cycle(*, goal, executor, monitor, executor_id=EXECUTOR_ID,
             scheduler.update_feedback(feedback)
             if scheduler.get_active_assignment(parent["task_id"], sid) is not None:
                 raise RuntimeError("Terminal feedback did not release C's lock")
+            route("C", "A", "subtask_feedback", subtask, {
+                "feedback": feedback,
+                "assignment_id": assignment.get("assignment_id") if assignment else None,
+                "task_type": name,
+            })
         except Exception:
             if request is not None:
                 executor.cancel_action_request(request["request_id"], "feedback_release_unconfirmed")
@@ -364,6 +459,15 @@ def run_control_cycle(*, goal, executor, monitor, executor_id=EXECUTOR_ID,
         "step_calls": executor.adapter.step_calls, "step_delta": executor.adapter.step_calls - before,
         "step_count": executor.adapter.step_count, "executor_id": executor_id,
         "d_demo_mode": monitor.demo_mode, "bids_are_live": False,
+        "transport_backend": getattr(message_transport, "backend", None),
+        "transport_message_count": (
+            len(message_transport.trace) - transport_trace_start
+            if message_transport is not None else 0
+        ),
+        "transport_trace": (
+            _plain(message_transport.trace[transport_trace_start:])
+            if message_transport is not None else []
+        ),
         "bids_source": "caller" if bid_provider is not None else "WorkerRegistry",
         "bids_note": (
             "Caller-supplied bids; execution remains limited to installed role owners."
@@ -417,9 +521,12 @@ def run_live(*, goal="执行一次仿真控制任务", source_dir=None, seed=110
              max_steps=60, output_dir=None, cycles=1, scenario="normal",
              environment="AtropineEnvGym", goal_spec=None, goal_registry=None, timeout_seconds=None,
              bid_provider=None, worker_registry=None, controller="reference", process_rules=None,
-             allow_experimental_rules=False, llm_intent=False):
+             allow_experimental_rules=False, llm_intent=False,
+             transport_backend=None):
     if type(cycles) is not int or cycles < 1:
         raise ValueError("cycles must be a positive integer")
+    if transport_backend not in {None, "local", "zmq"}:
+        raise ValueError("transport_backend must be None, 'local' or 'zmq'")
     if scenario not in {"normal", "reject", "inspect"}:
         raise ValueError("Unknown scenario")
     if type(llm_intent) is not bool:
@@ -438,6 +545,7 @@ def run_live(*, goal="执行一次仿真控制任务", source_dir=None, seed=110
     out.mkdir(parents=True, exist_ok=False)
     monitor = None
     llm_parser = None
+    message_transport = None
     try:
         if llm_intent:
             from l3_system.planning.llm_goal_parser import LLMGoalParser
@@ -448,11 +556,17 @@ def run_live(*, goal="执行一次仿真控制任务", source_dir=None, seed=110
                                     allow_experimental=allow_experimental_rules)
             executor = ExecutionAgent(adapter, log_path=out / "B_events.jsonl")
             executor.reset(seed=seed)
+            if transport_backend is not None:
+                from l3_system.scheduling.agent_transport import AgentMessageTransport
+                message_transport = AgentMessageTransport(
+                    backend=transport_backend,
+                    event_path=out / "agent_messages.jsonl",
+                )
             from l3_system.runtime import MultiAgentSystem
             system = MultiAgentSystem(
                 executor=executor, monitor=monitor,
                 event_path=out / "events.jsonl", bid_provider=bid_provider,
-                worker_registry=worker_registry,
+                worker_registry=worker_registry, message_transport=message_transport,
             )
             results = []
             if goal_spec is not None:
@@ -497,12 +611,15 @@ def run_live(*, goal="执行一次仿真控制任务", source_dir=None, seed=110
         (out / "run_error.json").write_text(json.dumps({"run_status": "blocked_or_failed",
             "exception_type": type(exc).__name__, "exception": str(exc)}, ensure_ascii=False, indent=2), encoding="utf-8")
         raise
+    finally:
+        if message_transport is not None:
+            message_transport.close()
 
 
 def main(argv=None):
     parser = argparse.ArgumentParser(description="四智能体 HTN → CNP → 安全监管 → SMPL 执行闭环")
     parser.add_argument("--transport", choices=["local", "zmq"], default="local",
-                        help="Local runtime or the Atropine ZeroMQ integration exercise")
+                        help="Route A/B/C/D lifecycle messages through the local or ZeroMQ message bus")
     parser.add_argument("--scenario", choices=["normal", "reject", "inspect"], default="normal")
     parser.add_argument("--goal", default="执行一次仿真控制任务",
                         help="Natural-language task; use --llm-intent for configured LLM parsing")
@@ -522,18 +639,6 @@ def main(argv=None):
     parser.add_argument("--process-rules", type=Path, help="Explicit environment-bound R-03 simulation rules")
     parser.add_argument("--allow-experimental-rules", action="store_true")
     args = parser.parse_args(argv)
-    if args.transport == "zmq":
-        if (args.environment != "AtropineEnvGym" or args.scenario != "normal"
-                or args.cycles != 1 or args.max_steps != 60 or args.source_dir
-                or args.goal_spec or args.goal_registry or args.goal_timeout is not None
-                or args.controller != "reference" or args.process_rules or args.allow_experimental_rules
-                or args.offline_preview or args.llm_intent or not args.output_dir):
-            parser.error("ZeroMQ requires an output directory and supports the standard Atropine exercise only")
-        from deliverables.C10.live import run as run_zmq
-        out = Path(args.output_dir)
-        run_zmq(out, seed=args.seed, timeout_ms=750, backend="atropine")
-        print((out / "summary.json").read_text(encoding="utf-8"))
-        return
     if args.offline_preview:
         if args.llm_intent:
             parser.error("--llm-intent requires a live API call; it is not available in offline preview")
@@ -548,7 +653,7 @@ def main(argv=None):
                       timeout_seconds=args.goal_timeout, controller=args.controller,
                       process_rules=args.process_rules,
                       allow_experimental_rules=args.allow_experimental_rules,
-                      llm_intent=args.llm_intent)
+                      llm_intent=args.llm_intent, transport_backend=args.transport)
     summary = result["summary"]
     print(json.dumps(summary, ensure_ascii=False, indent=2))
     if args.goal_spec:
