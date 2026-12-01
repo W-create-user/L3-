@@ -1,7 +1,7 @@
 import time
 import unittest
 
-from l3_system.scheduling.message_bus import LocalMessageClient, MessageRouterCore
+from l3_system.scheduling.message_bus import LocalMessageClient, MessageBusError, MessageRouterCore
 
 
 class ManualClock:
@@ -138,7 +138,7 @@ class LocalMessageBusTests(unittest.TestCase):
         blocked = send_task(self.a, message_id="blocked-action", execution_intent=True)
         self.assertEqual(blocked["status"], "takeover_required")
 
-        with self.assertRaisesRegex(Exception, "must be reconciled"):
+        with self.assertRaisesRegex(MessageBusError, "must be reconciled"):
             self.core.acknowledge_takeover(
                 operator="human-operator", reason="attempted resume before execution reconciliation"
             )
@@ -157,7 +157,14 @@ class LocalMessageBusTests(unittest.TestCase):
             send_task(self.a, message_id="new-action", execution_intent=True)["status"],
             "accepted",
         )
-        self.assertEqual(replacement_b.receive()["status"], "message")
+        new_delivery = replacement_b.receive()
+        self.assertEqual(new_delivery["status"], "message")
+        self.assertEqual(
+            replacement_b.ack(
+                new_delivery["message"]["message_id"], new_delivery["message"]["delivery_id"]
+            )["status"],
+            "acked",
+        )
         replacement_b.close()
 
     def test_request_id_replay_returns_cached_result_and_conflicting_reuse_is_rejected(self):
