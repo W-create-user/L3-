@@ -143,10 +143,19 @@ class LocalMessageBusTests(unittest.TestCase):
             self.core.acknowledge_takeover(
                 operator="human-operator", reason="attempted resume before execution reconciliation"
             )
+        with self.assertRaisesRegex(ValueError, "evidence_ref"):
+            self.core.reconcile_unknown_executions(
+                operator="human-operator",
+                reason="missing source reference",
+                resolution="confirmed_not_executed",
+                message_ids=[delivered["message_id"]],
+            )
         reconciliation = self.core.reconcile_unknown_executions(
             operator="human-operator",
             reason="independent state ledger confirmed no environment step occurred",
             resolution="confirmed_not_executed",
+            message_ids=[delivered["message_id"]],
+            evidence_ref="test-fixture:environment_step_calls=0",
         )
         self.assertEqual(reconciliation["message_ids"], [delivered["message_id"]])
         audit = self.core.acknowledge_takeover(
