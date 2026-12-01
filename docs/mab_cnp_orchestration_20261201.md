@@ -43,4 +43,4 @@ python -m unittest l3_system.tests.test_mab_buffer_pid_component -v
 python -m experiments.verify_mab_cnp_orchestration --output outputs/mab-cnp-orchestration
 \`\`\`
 
-输出包括 A 父计划、C 的投标/授予/反馈、B/D gateway 记录、请求动作和实际执行动作，以及初末缓冲罐液位。若真实 step 后执行回执未知，实验必须保留未决租约并阻止自动重试。
+输出包括每一轮 A 父计划、C 的投标/授予/反馈、B/D gateway 记录、请求动作和实际执行动作，以及逐步缓冲罐液位。验收脚本最多运行配置的 horizon_steps，并要求目标区间内连续 hold_steps 个有效步；单次通过只是一组研究种子的闭环证据，不等于 30 组正式保留测试或 90% 总体成功率。若真实 step 后执行回执未知，实验必须保留未决租约并阻止自动重试。
