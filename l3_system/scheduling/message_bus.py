@@ -87,6 +87,7 @@ class MessageRouterCore:
         self.sessions = {}
         self.queues = {role: deque() for role in self.roles}
         self.messages = {}
+        self.message_order = deque()
         self.request_cache = OrderedDict()
         self.message_fingerprints = {}
         self.duplicate_sends = 0
@@ -111,13 +112,38 @@ class MessageRouterCore:
             return False
         return True
 
+    def _remove_from_queue(self, role, message_id):
+        try:
+            self.queues[role].remove(message_id)
+        except ValueError:
+            pass
+
+    def _prune_message_history(self):
+        while len(self.message_order) > self.max_dedupe_entries:
+            removable = None
+            for message_id in self.message_order:
+                record = self.messages.get(message_id)
+                if record is None or record["status"] in {"acked", "expired"}:
+                    removable = message_id
+                    break
+            if removable is None:
+                break
+            try:
+                self.message_order.remove(removable)
+            except ValueError:
+                pass
+            self.messages.pop(removable, None)
+            self.message_fingerprints.pop(removable, None)
+
     def _expire_messages(self, now_mono, now_wall):
-        for record in self.messages.values():
+        for message_id, record in self.messages.items():
             if record["status"] in {"acked", "expired"}:
                 continue
             if now_wall >= record["message"]["expires_at"]:
                 record["status"] = "expired"
                 record["expired_at"] = now_wall
+                self._remove_from_queue(record["message"]["recipient"], message_id)
+        self._prune_message_history()
 
     def sweep(self):
         with self._lock:
@@ -240,7 +266,9 @@ class MessageRouterCore:
                 "session_id": None,
             }
             self.message_fingerprints[message_id] = fingerprint
+            self.message_order.append(message_id)
             queue.append(message_id)
+            self._prune_message_history()
             return {"status": "accepted", "message_id": message_id, "accepted": True}
 
         if operation == "receive":
@@ -251,11 +279,13 @@ class MessageRouterCore:
                     continue
                 if record["status"] == "inflight":
                     if record["session_id"] == session_id:
-                        delivery_id = record["delivery_id"]
-                        record["delivery_attempt"] += 1
-                    elif now - record["delivered_at"] < self.delivery_lease_seconds:
-                        continue
+                        if now - record["delivered_at"] < self.delivery_lease_seconds:
+                            delivery_id = record["delivery_id"]
+                        else:
+                            delivery_id = None
                     else:
+                        # A different registered session means the prior process
+                        # exited or its heartbeat expired; redeliver immediately.
                         delivery_id = None
                 else:
                     delivery_id = None
@@ -289,6 +319,8 @@ class MessageRouterCore:
             record["status"] = "acked"
             record["acked_at"] = now_wall
             record["acked_by"] = role
+            self._remove_from_queue(role, message_id)
+            self._prune_message_history()
             return {"status": "acked", "message_id": message_id}
 
         if operation == "stats":
