@@ -48,7 +48,9 @@ def _nonempty(value, label):
 
 
 def _validate_base_url(value: str) -> str:
-    value = _nonempty(value, "base_url").rstrip("/")
+    if not isinstance(value, str) or not value.strip():
+        raise LLMConfigurationError("base_url must be configured")
+    value = value.strip().rstrip("/")
     parts = urlsplit(value)
     if parts.scheme not in {"https", "http"} or not parts.netloc:
         raise LLMConfigurationError("base_url must be an absolute HTTP(S) URL")
