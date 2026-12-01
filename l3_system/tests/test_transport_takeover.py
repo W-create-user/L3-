@@ -123,6 +123,9 @@ class TransportTakeoverBridgeTests(unittest.TestCase):
         self.assertEqual(result["system_state"], "autonomous")
         self.assertFalse(self.router.takeover_required)
         self.assertEqual(self.router.takeover_acknowledgements[-1]["operator"], "test-operator")
+        follow_up = self.system.consume_transport_events(self.router)
+        self.assertEqual(follow_up["events_consumed"], 0)
+        self.assertEqual(follow_up["system_state"], "autonomous")
 
 
 if __name__ == "__main__":
