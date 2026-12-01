@@ -41,7 +41,7 @@ class A05WorkerRegistryRoutingTests(unittest.TestCase):
         self.assertTrue(result["summary"]["all_C_locks_released"])
 
     def test_unavailable_installed_executor_has_no_bid_and_cannot_step(self):
-        environment = self.adapter.metadata["environment_id"]
+        environment = getattr(self.adapter, "metadata", {}).get("environment_id", "AtropineEnvGym")
         registry = build_installed_role_registry(environment)
         worker = registry.workers[EXECUTOR_ID]
         registry.update(
@@ -73,10 +73,10 @@ class A05WorkerRegistryRoutingTests(unittest.TestCase):
 
     def test_registry_returns_only_capable_installed_role(self):
         registry = build_installed_role_registry(
-            self.adapter.metadata["environment_id"], now=100.0
+            getattr(self.adapter, "metadata", {}).get("environment_id", "AtropineEnvGym"), now=100.0
         )
         provider = registry_bid_provider(
-            registry, self.adapter.metadata["environment_id"], clock=lambda: 101.0
+            registry, getattr(self.adapter, "metadata", {}).get("environment_id", "AtropineEnvGym"), clock=lambda: 101.0
         )
         task = {
             "task_id": "task-a05",
