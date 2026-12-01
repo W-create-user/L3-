@@ -205,7 +205,17 @@ class MessageRouterCore:
                     record["status"] = "outcome_unknown"
                     record["outcome_unknown_at"] = now_wall
                     self.takeover_required = True
-                    self.takeover_event_ids.append(uuid4().hex)
+                    event = {
+                        "event_id": uuid4().hex,
+                        "event": "execution_outcome_unknown",
+                        "role": record["message"]["recipient"],
+                        "reason": "execution_message_expired_while_inflight",
+                        "message_id": message_id,
+                        "detected_at": now_wall,
+                        "takeover_required": True,
+                    }
+                    self.role_loss_events.append(event)
+                    self.takeover_event_ids.append(event["event_id"])
                 else:
                     record["status"] = "expired"
                     record["expired_at"] = now_wall
