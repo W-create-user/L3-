@@ -126,6 +126,22 @@ class MAbJointOrchestrator:
             raise ValueError(f"{actor} policy returned an invalid action component")
         return value.astype(float, copy=True)
 
+    def _collect_awarded_assignments(self, plan):
+        assignments = {}
+        for task in plan["component_tasks"]:
+            key = task["subtask_id"]
+            assignment = self.scheduler.assignments.get(key)
+            if assignment and assignment.get("assignment_status") == "awarded":
+                assignments[task["constraints"]["actor_id"]] = dict(assignment)
+        return assignments
+
+    def _safe_terminal_feedback(self, assignments, gateway_record):
+        try:
+            return self._terminal_feedback(assignments, gateway_record), None
+        except Exception as error:
+            self.takeover_required = True
+            return [], type(error).__name__ + ": " + str(error)
+
     def _terminal_feedback(self, assignments, gateway_record):
         step_delta = gateway_record["step_delta"]
         if step_delta != 0 and not gateway_record["success"]:
@@ -187,10 +203,14 @@ class MAbJointOrchestrator:
                 now=now,
                 lease_duration=self.lease_duration_seconds,
             )
+            assignments = self._collect_awarded_assignments(plan)
             if len(awards) != len(tasks) or any(row["assignment_status"] != "awarded" for row in awards):
                 record = self.gateway.abort(cycle_id, reason="cnp_component_unassigned")
-                feedback = self._terminal_feedback(assignments, record)
-                return self._result(plan, awards, assignments, actions, feedback, record, cycle_id)
+                feedback, feedback_error = self._safe_terminal_feedback(assignments, record)
+                result = self._result(plan, awards, assignments, actions, feedback, record, cycle_id)
+                if feedback_error is not None:
+                    result["C_feedback_error"] = feedback_error
+                return result
             for award in awards:
                 assignment = self.scheduler.assignment_for_execution(award, now=self.clock())
                 task = task_by_subtask[assignment["subtask_id"]]
@@ -223,25 +243,20 @@ class MAbJointOrchestrator:
             if buffer_candidate_pending:
                 self.buffer_policy.commit(False)
                 buffer_candidate_pending = False
-            feedback = self._terminal_feedback(assignments, record)
-            if record["step_delta"] != 0:
-                self.takeover_required = True
+            assignments = assignments or self._collect_awarded_assignments(plan)
+            feedback, feedback_error = self._safe_terminal_feedback(assignments, record)
+            if record["step_delta"] != 0 or not bool(self.scheduler.active_agent_tasks):
+                if record["step_delta"] != 0 and not record["success"]:
+                    self.takeover_required = True
             result = self._result(plan, [], assignments, actions, feedback, record, cycle_id)
             result["orchestration_error"] = type(error).__name__ + ": " + str(error)
+            if feedback_error is not None:
+                result["C_feedback_error"] = feedback_error
             return result
 
         if buffer_candidate_pending:
             self.buffer_policy.commit(bool(record["success"] and record["step_delta"] == 1))
-        try:
-            feedback = self._terminal_feedback(assignments, record)
-        except Exception as error:
-            # Execution may already have advanced. Preserve leases and stop;
-            # a feedback error is not evidence that the action did not run.
-            self.takeover_required = True
-            feedback = []
-            c_error = type(error).__name__ + ": " + str(error)
-        else:
-            c_error = None
+        feedback, c_error = self._safe_terminal_feedback(assignments, record)
         result = self._result(plan, awards, assignments, actions, feedback, record, cycle_id)
         if c_error is not None:
             result["C_feedback_error"] = c_error
@@ -249,7 +264,7 @@ class MAbJointOrchestrator:
 
     def _result(self, plan, awards, assignments, actions, feedback, record, cycle_id):
         c_locks_released = not bool(self.scheduler.active_agent_tasks)
-        if record["step_delta"] != 0 and not record["success"]:
+        if not c_locks_released or (record["step_delta"] != 0 and not record["success"]):
             self.takeover_required = True
         return {
             "summary": {
@@ -262,6 +277,7 @@ class MAbJointOrchestrator:
                 "C_locks_released": c_locks_released,
                 "B_step_delta": record["step_delta"],
                 "D_joint_review_required": True,
+                "D_review_completed": record["execution_result"] is not None,
                 "D_rejected": record["rejected"],
                 "supervisory_roles_exercised": ["A", "C", "B", "D"],
                 "process_component_actors": ["upstream", "buffer", "capture"],
