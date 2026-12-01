@@ -21,6 +21,8 @@ from l3_system.adapters.b_to_d_adapter import make_d_safety_checker
 from l3_system.adapters.feedback_adapter import execution_result_to_feedback
 from l3_system.execution import EnvironmentAdapter, ExecutionAgent
 from l3_system.scheduling.worker_registry import Worker, WorkerRegistry
+from l3_system.scheduling.message_bus import MessageBusError
+from l3_system.scheduling.transport import TransportError, TransportTimeout
 
 OWNER_BY_TASK = {
     "collect_observation": EXECUTOR_ID,
@@ -34,6 +36,13 @@ OWNER_BY_TASK = {
     "safety_review": "MonitoringAgent-01",
     "execute_approved_action": EXECUTOR_ID,
     "verify_result": "DecisionAgent-01",
+}
+
+
+ROLE_BY_AGENT = {
+    EXECUTOR_ID: "B",
+    "DecisionAgent-01": "A",
+    "MonitoringAgent-01": "D",
 }
 
 
@@ -116,7 +125,8 @@ def _default_action_generator(observation, action_space, attempt=0):
 def run_control_cycle(*, goal, executor, monitor, executor_id=EXECUTOR_ID,
                       scheduler=None, decision=None, action_generator=None, event_path=None,
                       goal_cycle=None, bid_provider=None, worker_registry=None,
-                      llm_parser=None, stop_requested=None, llm_read_only=False):
+                      message_transport=None, llm_parser=None, stop_requested=None,
+                      llm_read_only=False):
     """Run one HTN chain. Every awarded stage returns terminal feedback to C.
 
     B owns pending ActionRequests and invalidates them on use/reset. D reviews
@@ -186,6 +196,44 @@ def run_control_cycle(*, goal, executor, monitor, executor_id=EXECUTOR_ID,
         if event_file:
             with event_file.open("a", encoding="utf-8") as stream:
                 stream.write(json.dumps(record, ensure_ascii=False, allow_nan=False) + "\n")
+    correlation_id = uuid4().hex
+    transport_trace_start = len(message_transport.trace) if message_transport is not None else 0
+    if message_transport is not None:
+        message_transport.assert_ready()
+
+    def route(sender, recipient, kind, task_ref, data):
+        if message_transport is None:
+            return None
+        task_ref = task_ref or {}
+        result = message_transport.exchange(
+            sender,
+            recipient,
+            {
+                "schema_version": "L3-AgentMessage/1.0",
+                "environment_id": metadata.get("environment_id", "unknown"),
+                "stage": kind,
+                "data": _plain(data),
+            },
+            kind=kind,
+            task_id=parent["task_id"],
+            subtask_id=task_ref.get("subtask_id"),
+            attempt=int(task_ref.get("attempt", 1)),
+            episode_id=metadata.get("episode_id"),
+            state_version=int(getattr(executor.adapter, "state_version", 0)),
+            correlation_id=correlation_id,
+            execution_intent=False,
+        )
+        emit(
+            "agent_message_routed",
+            sender=sender,
+            recipient=recipient,
+            kind=kind,
+            message_id=result["message"]["message_id"],
+            correlation_id=correlation_id,
+            ack_status=result["ack"]["status"],
+        )
+        return result
+
     if llm_receipt is not None:
         emit("llm_intent_structured", task_source=parent.get("source"),
              reasoning_receipt=llm_receipt)
@@ -204,6 +252,9 @@ def run_control_cycle(*, goal, executor, monitor, executor_id=EXECUTOR_ID,
         try:
             if sid not in {t["subtask_id"] for t in scheduler.ready_tasks()}:
                 raise DependencyBlocked("HTN dependency not completed")
+            route("A", "C", "task_announcement", task, {
+                "task": task, "parent_task_id": parent["task_id"], "goal": str(goal)
+            })
             collecting_bids = True
             # Preserve the legacy fixture seam used by older fault tests,
             # while the actual default bid values are sourced from WorkerRegistry.
@@ -227,6 +278,15 @@ def run_control_cycle(*, goal, executor, monitor, executor_id=EXECUTOR_ID,
                 goal_cycle.require_ready(name)
             emit("assignment_awarded", subtask_id=sid, task_type=name,
                  bids=bids, assignment=assignment, ranked_bids=awarded.get("ranked_bids", []))
+            owner_role = ROLE_BY_AGENT.get(assignment["agent_id"])
+            if owner_role is None:
+                raise ValueError("Awarded agent has no A/B/C/D role mapping")
+            route("C", "A", "assignment_awarded", task, {
+                "assignment": assignment, "ranked_bids": awarded.get("ranked_bids", [])
+            })
+            route("C", owner_role, "task_dispatch", task, {
+                "assignment": assignment, "task_type": name
+            })
             if name == "collect_observation":
                 count = executor.adapter.step_calls
                 observation = executor.get_observation()
@@ -257,9 +317,17 @@ def run_control_cycle(*, goal, executor, monitor, executor_id=EXECUTOR_ID,
                 if executor.adapter.step_calls != before:
                     raise RuntimeError("Preparing an action advanced the environment")
                 payload = {"request": request}
+                route("B", "D", "action_candidate", execution_subtask, {
+                    "request": request, "observation": observation
+                })
             elif name == "safety_review":
                 review = checker(copy.deepcopy(request), copy.deepcopy(observation))
                 payload = {"safety_decision": review}
+                route("D", "B", "safety_decision", execution_subtask or subtask, {
+                    "request_id": request.get("request_id") if request else None,
+                    "review_stage": "preflight",
+                    "decision": review,
+                })
                 if review["decision"] != "pass":
                     status, reason = "failed", "safety_rejected"
                     execution = executor.reject_action_request(request, review)
@@ -275,6 +343,11 @@ def run_control_cycle(*, goal, executor, monitor, executor_id=EXECUTOR_ID,
                     raise GoalInterrupted("operator_requested_pause")
                 if goal_cycle is not None:
                     goal_cycle.require_dispatch()
+                route("D", "B", "safety_decision", subtask, {
+                    "request_id": request.get("request_id"),
+                    "review_stage": "pre_dispatch",
+                    "decision": final_review,
+                })
                 dispatch_started = final_review["decision"] == "pass"
                 execution = executor.execute_action(request, final_review)
                 if (execution.get("task_id") != parent["task_id"] or execution.get("subtask_id") != sid
@@ -287,6 +360,15 @@ def run_control_cycle(*, goal, executor, monitor, executor_id=EXECUTOR_ID,
                 if execution.get("execution_status") == "rejected":
                     reason = "safety_rejected"
                 payload = {"execution_result": execution}
+                route("B", "C", "execution_feedback", subtask, {
+                    "request_id": execution.get("request_id"),
+                    "execution_status": execution.get("execution_status"),
+                    "success": execution.get("success"),
+                    "executed": execution.get("executed"),
+                    "state_version": execution.get("state_version"),
+                    "step_count": executor.adapter.step_count,
+                    "failure_reason": reason,
+                })
             elif name == "verify_result":
                 if not (execution and execution.get("request_id") == request["request_id"]
                         and execution.get("state_version") == executor.adapter.state_version
@@ -309,6 +391,10 @@ def run_control_cycle(*, goal, executor, monitor, executor_id=EXECUTOR_ID,
                            "state_review": state_review}
             else:
                 raise ValueError(f"Unsupported HTN stage: {name}")
+            if name != "execute_approved_action":
+                route(owner_role, "C", "stage_result", subtask, {
+                    "task_type": name, "execution_status": status, "result": payload
+                })
             if goal_cycle is not None and status == "completed":
                 goal_cycle.complete(name)
         except Exception as exc:
@@ -325,6 +411,8 @@ def run_control_cycle(*, goal, executor, monitor, executor_id=EXECUTOR_ID,
                 reason = "no_resource"
             elif isinstance(exc, DependencyBlocked):
                 reason = "dependency_blocked"
+            elif isinstance(exc, (MessageBusError, TransportError, TransportTimeout)):
+                reason = "message_timeout"
             else:
                 reason = "safety_review_error" if name == "safety_review" else "module_error"
             payload = {"exception_type": type(exc).__name__, "exception": str(exc)}
@@ -336,6 +424,11 @@ def run_control_cycle(*, goal, executor, monitor, executor_id=EXECUTOR_ID,
             scheduler.update_feedback(feedback)
             if scheduler.get_active_assignment(parent["task_id"], sid) is not None:
                 raise RuntimeError("Terminal feedback did not release C's lock")
+            route("C", "A", "subtask_feedback", subtask, {
+                "feedback": feedback,
+                "assignment_id": assignment.get("assignment_id") if assignment else None,
+                "task_type": name,
+            })
         except Exception:
             if request is not None:
                 executor.cancel_action_request(request["request_id"], "feedback_release_unconfirmed")
@@ -364,6 +457,15 @@ def run_control_cycle(*, goal, executor, monitor, executor_id=EXECUTOR_ID,
         "step_calls": executor.adapter.step_calls, "step_delta": executor.adapter.step_calls - before,
         "step_count": executor.adapter.step_count, "executor_id": executor_id,
         "d_demo_mode": monitor.demo_mode, "bids_are_live": False,
+        "transport_backend": getattr(message_transport, "backend", None),
+        "transport_message_count": (
+            len(message_transport.trace) - transport_trace_start
+            if message_transport is not None else 0
+        ),
+        "transport_trace": (
+            _plain(message_transport.trace[transport_trace_start:])
+            if message_transport is not None else []
+        ),
         "bids_source": "caller" if bid_provider is not None else "WorkerRegistry",
         "bids_note": (
             "Caller-supplied bids; execution remains limited to installed role owners."
