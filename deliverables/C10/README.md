@@ -46,3 +46,26 @@ python -m deliverables.C10.gateway_probe --out /tmp/l3-c-mab-gateway
 `python -m deliverables.C10.live --lost-reply --out /tmp/l3-c-lost-reply` 在真实 Atropine 上延迟 B 的首次执行回包至 A 的接收截止后。B 已步进一次。A 进入接管，C 保留锁，提前恢复与过期请求号对应的回执均被拦截。随后从仍存活的 B 进程只读查询原请求结果，核对版本与计数，确认原动作已执行。C 完成对账并释放锁，模拟操作员确认后才派发新一轮。复验没有重放原动作。B 进程自身丢失或账本丢失仍需人工处置。
 
 C08 的动态投标带独立的签发和失效时间，调度端拒绝过期、尚未生效及非有限的时间字段；既有同步固定投标保持兼容。重跑 90 次调度对照后，统计 CSV 与首轮一致。补充复验中 181 项主链、10 项 C 专项通过。[原始日志和校验值](../../evidence/c_20261127_followup/)
+
+
+## 2026-12-01 mAb 三过程单元分区补充
+
+原始 \`evidence/c_20261127_integration/mab_gateway.json\` 是当时的两组件只读探针（\`other_axes\` 与 \`buffer_axis\`），不得将其改写为三过程单元验收。现新增独立的研究分区草案 \`configs/training/mab_action_partitions.draft.json\`，按 SMPL 源码拆分为：
+
+- \`upstream\`：动作 0–6，观测 0–16；
+- \`buffer\`：动作 7，观测 17；
+- \`capture\`：动作 8，观测 1956（源代码的 \`x_down[-14]\` 突破信号）。
+
+索引 8 的捕获柱切换请求由源模型定义为二值 0/1；B 的联合执行网关现在可按配置拒绝非声明的离散值。三个过程单元分量生产者仍运行在 A/C/B/D 四个监督角色的权责边界内：A 规划，C 调度，B 唯一持有适配器并拼接动作，D 审核完整动作。
+
+这是一份**过程单元分区接口草案**，不是 C05 团队训练合同，也不是三个独立策略的性能验收。真实 SMPL 联调探针只使用稳态参考动作验证消息和执行边界；buffer PI 的独立研究结果见 B04 报告。上游 MPC 策略、捕获柱闭环切换策略、正式 mAb 学习转移和 D26 学习门控仍未完成或未获批准。
+
+复现：
+
+\`\`\`bash
+python -m experiments.setup_a_mab
+python -m unittest l3_system.tests.test_joint_action_gateway -v
+python -m experiments.verify_joint_gateway --output outputs/mab-joint-gateway
+\`\`\`
+
+详细索引来源、单位、缩放和限制见 [mAb 三过程单元动作分区契约](../../docs/mab_action_partition_contract_20261201.md)。
