@@ -113,6 +113,18 @@ class LocalMessageBusTests(unittest.TestCase):
         self.assertEqual(self.b.receive()["status"], "empty")
         self.assertEqual(self.core.snapshot()["expired_messages"], 1)
 
+    def test_heartbeat_pump_keeps_idle_role_alive(self):
+        started = self.a.start_heartbeat_pump(0.01)
+        self.assertEqual(started["status"], "started")
+        self.clock.advance(1.5)
+        time.sleep(0.04)
+        self.clock.advance(0.6)
+        self.core.sweep()
+        self.assertIn("A", self.core.active_roles())
+        self.assertNotIn("B", self.core.active_roles())
+        self.assertGreater(self.a.heartbeat_success_count, 0)
+        self.a.stop_heartbeat_pump()
+
     def test_non_execution_delivery_lease_redelivers_with_new_attempt(self):
         self.assertEqual(send_task(self.a, message_id="lease-notice")["status"], "accepted")
         first = self.b.receive()["message"]
