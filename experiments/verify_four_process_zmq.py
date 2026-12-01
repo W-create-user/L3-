@@ -81,7 +81,7 @@ def _role_process(role, address, registered, start_event, results):
                 "delivery_id": message["delivery_id"],
                 "delivery_attempt": message["delivery_attempt"],
             })
-            if role == "B" and expected_sequence == 1:
+            if role == "B" and expected_sequence == 2:
                 # Simulate a B process crash after receiving but before ack.
                 results.put({
                     "role": role,
