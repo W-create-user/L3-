@@ -5,8 +5,15 @@
 <title>L3 集群正在运行</title>
 <main>
 <h1>L3 集群正在运行</h1>
-<p>决策、调度、执行与监督链路正在处理当前任务。页面每五秒刷新。</p>
+<p>决策、调度、执行与监督链路正在处理当前任务。页面每两秒更新只读状态。</p>
 <p>暂停会阻止后续动作；已经进入仿真求解器的步骤需返回回执后才能完成接管。这不是物理紧急停机。</p>
+<section>
+<p id="live-state">正在读取只读运行状态……</p>
+<h2>最近事件</h2>
+<pre id="live-events">等待运行事件</pre>
+<h2>最近消息</h2>
+<pre id="live-messages">等待智能体消息</pre>
+</section>
 {% if pause_pending %}
 <p role="status">暂停请求已收到，正在等待执行边界。接管完成后才能修订目标或确认恢复。</p>
 {% else %}
@@ -21,10 +28,27 @@
 <p><a href="/">刷新运行状态</a></p>
 </main>
 <script>
-setInterval(() => {
-  const editing = [...document.querySelectorAll('input:not([type="hidden"])')]
-    .some(input => input.value || input === document.activeElement);
-  if (!editing) location.reload();
-}, 5000);
+async function refreshStatus() {
+  try {
+    const response = await fetch("/status", {cache: "no-store"});
+    if (!response.ok) throw new Error("status " + response.status);
+    const status = await response.json();
+    const step = status.step_count === null ? "求解器运行中" : "第 " + status.step_count + " 步";
+    document.getElementById("live-state").textContent =
+      status.system_state + " · " + step + " · 消息后端 " + (status.transport_backend || "未启用") +
+      " · 活跃角色 " + ((status.transport && status.transport.active_roles) || []).join(", ");
+    document.getElementById("live-events").textContent = (status.events || []).slice(-8).map(event =>
+      [event.event, event.task_type || event.reason || "", event.sender && (event.sender + "→" + event.recipient),
+       event.subtask_id || ""].filter(Boolean).join(" · ")
+    ).join("\n") || "暂无事件";
+    document.getElementById("live-messages").textContent = (status.messages || []).slice(-8).map(message =>
+      [message.sender + "→" + message.recipient, message.kind, message.ack_status, message.message_id].join(" · ")
+    ).join("\n") || "暂无消息";
+  } catch (error) {
+    document.getElementById("live-state").textContent = "状态读取失败：" + error.message;
+  }
+}
+refreshStatus();
+setInterval(refreshStatus, 2000);
 </script>
 </html>

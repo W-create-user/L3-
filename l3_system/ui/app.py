@@ -6,10 +6,11 @@ import os
 from pathlib import Path
 from secrets import compare_digest, token_urlsafe
 from threading import Lock, Thread
+from collections import deque
 from datetime import datetime, timezone
 from uuid import uuid4
 
-from flask import Flask, abort, redirect, render_template, request, url_for
+from flask import Flask, abort, jsonify, redirect, render_template, request, url_for
 
 from l3_system.main import _plain
 from l3_system.planning.goal_runtime import open_environment
@@ -90,6 +91,11 @@ def create_app(system, *, environment, goal=None, registry=None, separate_confir
                 return render_template('running.html', token=token, revision=revision,
                                        pause_pending=job['pause'] is not None)
             latest = system.history[-1] if system.history else {}
+            latest_summary = latest.get("summary", {})
+            parent_plan = latest.get("parent_task", {})
+            assignment_history = latest.get("assignments", [])
+            transport_trace = latest_summary.get("transport_trace", [])
+            transport_backend = getattr(getattr(system, "message_transport", None), "backend", None)
             try:
                 observation = _plain(system.executor.get_observation())
             except RuntimeError:
@@ -120,12 +126,54 @@ def create_app(system, *, environment, goal=None, registry=None, separate_confir
                 acknowledged=session.acknowledged == session.confirmation_key(),
                 separate_confirmation=separate_confirmation,
                 controller=session.controller,
+                parent_plan=parent_plan,
+                assignment_history=assignment_history,
+                transport_backend=transport_backend,
+                transport_trace=transport_trace[-12:],
+                transport_message_count=latest_summary.get("transport_message_count", 0),
                 r03_enabled=bool(getattr(getattr(system.monitor, 'process_rules', None), 'enabled', False)),
                 numeric_result=session.last_goal_result["summary"] if session.last_goal_result else None,
                 worker_error=job['error'], llm_enabled=llm_parser is not None,
                 proposal=session.proposal if session.proposal and session.proposal['binding'] == session.confirmation_key() else None,
                 planning_feedback=planning_feedback,
             )
+
+    def read_jsonl_tail(path, limit=12):
+        if path is None:
+            return []
+        try:
+            with Path(path).open("r", encoding="utf-8") as stream:
+                lines = list(deque(stream, maxlen=limit))
+        except (OSError, TypeError, ValueError):
+            return []
+        records = []
+        for line in lines:
+            try:
+                records.append(json.loads(line))
+            except (json.JSONDecodeError, TypeError):
+                continue
+        return records
+
+    @app.get("/status")
+    def status():
+        with lock:
+            latest = system.history[-1] if system.history else {}
+            transport = getattr(system, "message_transport", None)
+            core = getattr(transport, "core", None)
+            transport_snapshot = core.snapshot() if core is not None else {}
+            message_path = getattr(transport, "event_path", None)
+            return jsonify({
+                "running": bool(job["running"]),
+                "pause_pending": job["pause"] is not None,
+                "system_state": system.state,
+                "step_count": None if job["running"] else system.executor.adapter.step_count,
+                "latest_task_id": latest.get("summary", {}).get("task_id") or job.get("plan_id"),
+                "transport_backend": getattr(transport, "backend", None),
+                "transport": transport_snapshot,
+                "events": read_jsonl_tail(system.event_path, 12),
+                "messages": read_jsonl_tail(message_path, 12),
+                "updated_at": datetime.now(timezone.utc).isoformat(),
+            })
 
     @app.post("/<operation>")
     def operate(operation):
@@ -220,6 +268,8 @@ def main():
     parser.add_argument("--port", default=5000, type=int)
     parser.add_argument("--seed", default=1101, type=int)
     parser.add_argument("--environment", choices=("AtropineEnvGym", "MAbEnvGym"), default="AtropineEnvGym")
+    parser.add_argument("--transport", choices=("local", "zmq"), default="local",
+                        help="A/B/C/D lifecycle message backend")
     parser.add_argument("--goal-spec", type=Path)
     parser.add_argument("--goal-registry", type=Path)
     parser.add_argument("--controller", choices=("reference", "buffer-p"), default="reference")
@@ -244,8 +294,16 @@ def main():
                                 allow_experimental=args.allow_experimental_rules)
         executor = ExecutionAgent(adapter, log_path=args.output_dir / "B_events.jsonl")
         executor.reset(seed=args.seed)
-        system = MultiAgentSystem(executor=executor, monitor=monitor,
-                                  event_path=args.output_dir / "events.jsonl")
+        from l3_system.scheduling.agent_transport import AgentMessageTransport
+        message_transport = AgentMessageTransport(
+            backend=args.transport,
+            event_path=args.output_dir / "agent_messages.jsonl",
+        )
+        system = MultiAgentSystem(
+            executor=executor, monitor=monitor,
+            event_path=args.output_dir / "events.jsonl",
+            message_transport=message_transport,
+        )
         from werkzeug.serving import make_server
         from .dispatch import MainThreadDispatcher
         dispatcher = MainThreadDispatcher()
@@ -268,6 +326,7 @@ def main():
             # Pending commands have not yet dispatched; do not execute them on exit.
             if app.extensions['l3_background']['running']:
                 system._transition('takeover_requested', 'console_shutdown')
+            message_transport.close()
 
 
 if __name__ == "__main__":
