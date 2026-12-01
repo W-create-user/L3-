@@ -166,20 +166,19 @@ class RemoteDMonitor:
         raise TimeoutError("D process did not return a safety decision")
 
 
-def _register(client, results):
+def _register(client, registered):
     response = client.register()
     if response.get("status") != "registered":
-        results.put({"role": client.role, "error": "registration_failed", "response": response})
-        return False
+        raise RuntimeError("registration_failed: " + repr(response))
     client.heartbeat()
-    results.put({"role": client.role, "registered": True})
+    registered.put(client.role)
     return True
 
 
-def _a_process(address, barrier, results, message_id):
+def _a_process(address, barrier, registered, results, message_id):
     client = ZmqMessageClient("A", address, timeout_ms=3000, max_retries=2)
     try:
-        if not _register(client, results):
+        if not _register(client, registered):
             return
         if not barrier.wait(10.0):
             raise TimeoutError("A start barrier timeout")
@@ -207,7 +206,7 @@ def _a_process(address, barrier, results, message_id):
         client.close()
 
 
-def _c_process(address, barrier, results):
+def _c_process(address, barrier, registered, results):
     client = ZmqMessageClient("C", address, timeout_ms=3000, max_retries=2)
     try:
         if not _register(client, results):
@@ -233,7 +232,7 @@ def _c_process(address, barrier, results):
         client.close()
 
 
-def _d_process(address, barrier, results):
+def _d_process(address, barrier, registered, results):
     client = ZmqMessageClient("D", address, timeout_ms=3000, max_retries=2)
     try:
         if not _register(client, results):
@@ -280,7 +279,7 @@ def _d_process(address, barrier, results):
         client.close()
 
 
-def _b_process(address, barrier, results, gateway_log):
+def _b_process(address, barrier, registered, results, gateway_log):
     client = ZmqMessageClient("B", address, timeout_ms=3000, max_retries=2)
     try:
         if not _register(client, results):
@@ -369,10 +368,10 @@ def main():
     broker = ZmqMessageBroker(core=core, timeout_ms=100)
     address = broker.start()
     processes = [
-        context.Process(target=_a_process, args=(address, barrier, results, message_id), name="L3-Agent-A"),
-        context.Process(target=_c_process, args=(address, barrier, results), name="L3-Agent-C"),
-        context.Process(target=_d_process, args=(address, barrier, results), name="L3-Agent-D"),
-        context.Process(target=_b_process, args=(address, barrier, results, output / "B_gateway.jsonl"), name="L3-Agent-B"),
+        context.Process(target=_a_process, args=(address, barrier, registered, results, message_id), name="L3-Agent-A"),
+        context.Process(target=_c_process, args=(address, barrier, registered, results), name="L3-Agent-C"),
+        context.Process(target=_d_process, args=(address, barrier, registered, results), name="L3-Agent-D"),
+        context.Process(target=_b_process, args=(address, barrier, registered, results, output / "B_gateway.jsonl"), name="L3-Agent-B"),
     ]
     clients = []
     try:
@@ -409,6 +408,7 @@ def main():
         core.sweep()
         loss_events = core.drain_role_loss_events()
         message_record = core.messages[message_id]
+        pre_reconciliation_status = message_record["status"]
         if (message_record["status"] != "outcome_unknown"
                 or not core.takeover_required
                 or message_id not in [
@@ -474,7 +474,8 @@ def main():
             "B_joint_gateway_steps": b_result["step_calls"],
             "D_separate_process_review": b_result["D_decision"],
             "B_exit_point": b_result["crash_point"],
-            "unacknowledged_execution_marked_outcome_unknown": message_record["status"] == "reconciled",
+            "pre_reconciliation_execution_status": pre_reconciliation_status,
+            "execution_outcome_reconciled_after_operator_review": message_record["status"] == "reconciled",
             "execution_intent_not_redelivered": True,
             "new_execution_blocked_until_human_reconciliation": blocked["status"] == "takeover_required",
             "operator_reconciliation": reconciliation,
