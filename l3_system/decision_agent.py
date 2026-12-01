@@ -85,6 +85,105 @@ class DecisionAgent:
             raise RuntimeError("LLM parser did not provide an auditable reasoning receipt")
         return task, dict(receipt)
 
+    def create_mab_component_plan(self, partition_config, *, description="执行一次 mAb 联合控制周期"):
+        """Create an A-owned parent plan and one HTN subtask per physical action partition.
+
+        Process-unit subtasks are distinct from the supervisory roles A/B/C/D.
+        The returned component task records are intended for CNP dispatch; they
+        do not authorize execution or mark a learning contract as approved.
+        """
+        if not isinstance(partition_config, dict):
+            raise TypeError("partition_config must be a mapping")
+        if partition_config.get("environment_id") != "MAbEnvGym":
+            raise ValueError("mAb component planning requires MAbEnvGym")
+        action_size = partition_config.get("action_size")
+        observation_size = partition_config.get("observation_size")
+        partitions = partition_config.get("partitions")
+        if (type(action_size) is not int or action_size <= 0
+                or type(observation_size) is not int or observation_size <= 0
+                or not isinstance(partitions, list) or not partitions):
+            raise ValueError("Invalid mAb partition dimensions or rows")
+        if not isinstance(description, str) or not description.strip():
+            raise ValueError("description must be nonempty")
+        actors = set()
+        covered = []
+        subtasks = []
+        component_tasks = []
+        task_id = f"TASK-{uuid4().hex[:8]}"
+        for order, row in enumerate(partitions, start=1):
+            if not isinstance(row, dict):
+                raise ValueError("Each partition must be a mapping")
+            actor_id = row.get("actor_id")
+            action_indices = row.get("action_indices")
+            observation_indices = row.get("observation_indices")
+            if (not isinstance(actor_id, str) or not actor_id.isidentifier()
+                    or actor_id in actors or not isinstance(action_indices, list)
+                    or not action_indices or not isinstance(observation_indices, list)
+                    or not observation_indices):
+                raise ValueError("Invalid or duplicate actor partition")
+            if (any(type(index) is not int or not 0 <= index < action_size
+                    for index in action_indices)
+                    or len(set(action_indices)) != len(action_indices)
+                    or any(type(index) is not int or not 0 <= index < observation_size
+                           for index in observation_indices)
+                    or len(set(observation_indices)) != len(observation_indices)):
+                raise ValueError(f"Invalid index list for actor {actor_id}")
+            actors.add(actor_id)
+            covered.extend(action_indices)
+            subtask_id = f"{task_id}:{actor_id}"
+            task_type = f"mab_{actor_id}_action"
+            capability = f"mab_{actor_id}_control"
+            subtasks.append(SubTask(
+                subtask_id=subtask_id,
+                name=f"propose_{actor_id}_action",
+                description=f"为 {actor_id} 过程单元生成当前状态版本的动作分量",
+                order=order,
+                dependencies=[],
+                required_capability=capability,
+                preconditions=["same_state_snapshot_available"],
+                completion_criteria=["component_action_submitted"],
+            ))
+            component_tasks.append({
+                "task_id": task_id,
+                "subtask_id": subtask_id,
+                "task_type": task_type,
+                "priority": 3,
+                "dependencies": [],
+                "description": f"生成 {actor_id} 过程单元动作分量",
+                "constraints": {
+                    "environment": "MAbEnvGym",
+                    "actor_id": actor_id,
+                    "action_indices": list(action_indices),
+                    "observation_indices": list(observation_indices),
+                    "partition_contract_version": partition_config.get("schema_version"),
+                },
+            })
+        if sorted(covered) != list(range(action_size)):
+            raise ValueError("Action partitions overlap or do not cover the live action space")
+        parent = Task(
+            task_id=task_id,
+            task_type="mab_joint_cycle",
+            priority=3,
+            preconditions=["mab_episode_ready", "D_live_monitor_available"],
+            dependencies=[],
+            status="created",
+            completion_criteria=["joint_action_reviewed_and_executed"],
+            description=description.strip(),
+            constraints={
+                "environment": "MAbEnvGym",
+                "partition_contract_version": partition_config.get("schema_version"),
+                "training_enabled": False,
+                "production_acceptance": False,
+            },
+            subtasks=subtasks,
+        )
+        self.validate_task(parent)
+        return {
+            "parent_task": self.task_to_dict(parent),
+            "component_tasks": component_tasks,
+            "plan_scope": "research_only_component_dispatch",
+        }
+
     def create_goal_plan(self, goal, registry, observation, history, *, capabilities, parent_plan_id=None):
         """Build a numeric-goal HTN without invoking the physical executor.
 
