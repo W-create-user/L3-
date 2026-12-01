@@ -107,8 +107,10 @@ class LLMGoalParser:
             if (not isinstance(values, list)
                     or any(not isinstance(x, str) or not x.strip() for x in values)):
                 raise ValueError(f"task.{field} must be a list of nonempty strings")
-        if not task["completion_criteria"]:
-            raise ValueError("task.completion_criteria cannot be empty")
+        if task["preconditions"] or task["dependencies"]:
+            raise ValueError("current runtime does not support LLM-authored preconditions or dependencies")
+        if task["completion_criteria"] != ["all_subtasks_completed"]:
+            raise ValueError("current runtime requires all_subtasks_completed")
         if task["constraints"] != {}:
             raise ValueError("LLM cannot set process, actuator or safety constraints")
         return {
