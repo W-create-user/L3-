@@ -110,7 +110,6 @@ def run_control_cycle(*, goal, executor, monitor, executor_id=EXECUTOR_ID,
     scheduler = scheduler if scheduler is not None else SchedulingAgent()
     scheduler.register_tasks(tasks)
     checker = make_d_safety_checker(monitor)
-    metadata = getattr(executor.adapter, "metadata", {})
     is_mab = metadata.get("environment_id") == "MAbEnvGym"
     if action_generator is not None:
         generator, controller_note = action_generator, "Caller-supplied simulation policy."
@@ -357,7 +356,7 @@ def run_live(*, goal="执行一次仿真控制任务", source_dir=None, seed=110
         raise ValueError("Unknown scenario")
     if type(llm_intent) is not bool:
         raise ValueError("llm_intent must be boolean")
-    if llm_intent and (goal_spec is not None or environment != "AtropineEnvGym" or scenario == "reject"):
+    if llm_intent and (goal_spec is not None or environment != "AtropineEnvGym" or scenario == "reject" or cycles != 1):
         raise ValueError("LLM intent mode currently supports Atropine task templates only; numeric goals and reject probes remain separate")
     if (goal_spec is None) != (goal_registry is None):
         raise ValueError("goal_spec and goal_registry must be supplied together")
@@ -371,10 +370,10 @@ def run_live(*, goal="执行一次仿真控制任务", source_dir=None, seed=110
     out.mkdir(parents=True, exist_ok=False)
     monitor = None
     llm_parser = None
-    if llm_intent:
-        from l3_system.planning.llm_goal_parser import LLMGoalParser
-        llm_parser = LLMGoalParser()
     try:
+        if llm_intent:
+            from l3_system.planning.llm_goal_parser import LLMGoalParser
+            llm_parser = LLMGoalParser()
         with open_environment(environment, source_dir=source_dir, max_steps=max_steps,
                               atropine_factory=EnvironmentAdapter) as adapter:
             monitor = build_monitor(adapter, rules_path=process_rules,
@@ -457,7 +456,7 @@ def main(argv=None):
                 or args.cycles != 1 or args.max_steps != 60 or args.source_dir
                 or args.goal_spec or args.goal_registry or args.goal_timeout is not None
                 or args.controller != "reference" or args.process_rules or args.allow_experimental_rules
-                or args.offline_preview or not args.output_dir):
+                or args.offline_preview or args.llm_intent or not args.output_dir):
             parser.error("ZeroMQ requires an output directory and supports the standard Atropine exercise only")
         from deliverables.C10.live import run as run_zmq
         out = Path(args.output_dir)
