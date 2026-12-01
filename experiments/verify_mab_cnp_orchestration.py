@@ -68,6 +68,12 @@ def main():
             raise RuntimeError("Integrated A/C/B/D mAb joint cycle did not complete")
         if result["summary"]["C_awards"] != 3 or not result["summary"]["C_locks_released"]:
             raise RuntimeError("CNP did not award and release all three component tasks")
+        if (not result["summary"]["A_plan_created"] or not result["summary"]["C_scheduler_called"]
+                or result["summary"]["C_feedback_receipts"] != 3):
+            raise RuntimeError("A/C planning, award or terminal feedback was not recorded")
+        if (not result["summary"]["D_review_completed"]
+                or result["summary"]["supervisory_roles_exercised"] != ["A", "C", "B", "D"]):
+            raise RuntimeError("The complete A/C/B/D supervisory chain was not exercised")
         if result["summary"]["B_step_delta"] != 1 or adapter.step_calls != 1:
             raise RuntimeError("B gateway did not perform exactly one SMPL step")
         if not result["summary"]["D_joint_review_required"] or result["summary"]["D_rejected"]:
