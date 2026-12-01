@@ -153,8 +153,8 @@ class LLMGoalParser:
             "the supported task types, return status=clarification_required, provide a concise "
             "clarification_question, and set task=null. If supported, return status=ready, "
             "clarification_question=null, and task with exactly these fields: task_type, "
-            "description, priority (integer 1..5), preconditions (string list), dependencies "
-            "(string list), completion_criteria (nonempty string list), constraints (empty object). "
+            "description, priority (integer 1..5), preconditions (empty list), dependencies "
+            "(empty list), completion_criteria exactly ['all_subtasks_completed'], constraints (empty object). "
             "Use only task types from the user message."
         )
         user = {
