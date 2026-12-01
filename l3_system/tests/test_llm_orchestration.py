@@ -71,6 +71,23 @@ class LLMOrchestrationTests(unittest.TestCase):
                     run_live(scenario='inspect', llm_intent=True, output_dir=path)
             self.assertNotIn('"event": "execution_result"', (path / 'B_events.jsonl').read_text())
 
+    def test_native_cli_inspect_passes_the_operators_text(self):
+        from l3_system.main import run_live
+
+        expected = "先只读检查仿真状态，不执行控制。"
+
+        class VerifyText(FakeIntentParser):
+            def parse(self, description, **kwargs):
+                if description != expected or kwargs['supported_task_types'] != ('inspect_state',):
+                    raise AssertionError("CLI did not preserve the operator text and read-only scope")
+                return super().parse(description, **kwargs)
+
+        with tempfile.TemporaryDirectory() as directory:
+            with patch('l3_system.planning.llm_goal_parser.LLMGoalParser', return_value=VerifyText()):
+                result = run_live(goal=expected, scenario='inspect', llm_intent=True,
+                                  output_dir=Path(directory) / 'inspect')
+        self.assertEqual(result['summary']['total_step_calls'], 0)
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -80,6 +80,10 @@ class DecisionAgent:
         task = self.create_task(goal)
         if task.task_type not in allowed:
             raise ValueError("Model task is not permitted by the operator's execution scope")
+        if task.task_type == "control_cycle":
+            from l3_system.planning.llm_goal_parser import explicit_control_command
+            if not explicit_control_command(description):
+                raise ValueError("Control requires an explicit command for the configured simulation task")
         task.source = "llm_structured"
         receipt = getattr(parser, "last_receipt", None)
         if not isinstance(receipt, dict):

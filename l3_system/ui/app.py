@@ -6,7 +6,6 @@ import os
 from pathlib import Path
 from secrets import compare_digest, token_urlsafe
 from threading import Lock, Thread
-from collections import deque
 from datetime import datetime, timezone
 from uuid import uuid4
 
@@ -14,6 +13,7 @@ from flask import Flask, abort, jsonify, redirect, render_template, request, url
 
 from l3_system.main import _plain
 from l3_system.planning.goal_runtime import open_environment
+from l3_system.planning.llm_goal_parser import LLMClarificationRequired, LLMRequestError
 from .operator_session import OperatorSession
 
 
@@ -134,6 +134,7 @@ def create_app(system, *, environment, goal=None, registry=None, separate_confir
                 r03_enabled=bool(getattr(getattr(system.monitor, 'process_rules', None), 'enabled', False)),
                 numeric_result=session.last_goal_result["summary"] if session.last_goal_result else None,
                 worker_error=job['error'], llm_enabled=llm_parser is not None,
+                llm_control_configured=environment != 'MAbEnvGym' or session.goal is not None,
                 proposal=session.proposal if session.proposal and session.proposal['binding'] == session.confirmation_key() else None,
                 planning_feedback=planning_feedback,
             )
@@ -142,17 +143,23 @@ def create_app(system, *, environment, goal=None, registry=None, separate_confir
         if path is None:
             return []
         try:
-            with Path(path).open("r", encoding="utf-8") as stream:
-                lines = list(deque(stream, maxlen=limit))
+            with Path(path).open("rb") as stream:
+                size = stream.seek(0, os.SEEK_END)
+                start = max(0, size - 65536)
+                stream.seek(start)
+                tail = stream.read(size - start)
+            if start:
+                tail = tail.partition(b"\n")[2]
+            lines = tail.split(b"\n")
         except (OSError, TypeError, ValueError):
             return []
         records = []
-        for line in lines:
+        for line in lines[-limit - 1:]:
             try:
                 records.append(json.loads(line))
-            except (json.JSONDecodeError, TypeError):
+            except (json.JSONDecodeError, UnicodeDecodeError):
                 continue
-        return records
+        return records[-limit:]
 
     @app.get("/status")
     def status():
@@ -162,12 +169,18 @@ def create_app(system, *, environment, goal=None, registry=None, separate_confir
             core = getattr(transport, "core", None)
             transport_snapshot = core.snapshot() if core is not None else {}
             message_path = getattr(transport, "event_path", None)
+            active = bool(job["running"])
+            active_task_id = job["plan_id"] if active else None
+            last_task_id = job.get("previous_task_id") if active else latest.get("summary", {}).get("task_id")
             return jsonify({
-                "running": bool(job["running"]),
-                "pause_pending": job["pause"] is not None,
+                "running": active,
+                "pause_pending": active and job["pause"] is not None,
                 "system_state": system.state,
-                "step_count": None if job["running"] else system.executor.adapter.step_count,
-                "latest_task_id": latest.get("summary", {}).get("task_id") or job.get("plan_id"),
+                "step_count": None if active else system.executor.adapter.step_count,
+                "latest_task_id": active_task_id if active else last_task_id,
+                "active_task_id": active_task_id,
+                "active_run_id": job.get("run_id") if active else None,
+                "last_completed_task_id": last_task_id,
                 "transport_backend": getattr(transport, "backend", None),
                 "transport": transport_snapshot,
                 "events": read_jsonl_tail(system.event_path, 12),
@@ -214,7 +227,6 @@ def create_app(system, *, environment, goal=None, registry=None, separate_confir
                             job['error'] = type(exc).__name__
                             abort(503, 'Pause requested. Audit storage failed.')
                 elif operation == 'plan':
-                    from l3_system.planning.llm_goal_parser import LLMClarificationRequired, LLMRequestError
                     planning_feedback = None
                     try:
                         session.plan(request.form.get('task_description', ''),
@@ -226,7 +238,9 @@ def create_app(system, *, environment, goal=None, registry=None, separate_confir
                 elif operation == 'cycle' and background:
                     if system.state != 'autonomous':
                         raise RuntimeError('Human confirmation is required before another cycle')
-                    job.update(running=True, pause=None, error=None, run_id=str(uuid4()), plan_id=plan_id)
+                    previous_task_id = system.history[-1]['summary']['task_id'] if system.history else None
+                    job.update(running=True, pause=None, error=None, run_id=str(uuid4()),
+                               plan_id=plan_id, previous_task_id=previous_task_id)
                     try:
                         if background_submit is not None:
                             job['thread'] = background_submit(run_background)
