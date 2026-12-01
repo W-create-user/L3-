@@ -131,7 +131,7 @@ GitHub Actions run \`46630597514\`，提交 \`18c4b28a0af29d32314567115009b3601e
 
 ### 6.4 C10 既有验收
 
-C10 acceptance.json 状态为 passed；main-tests、scheduling-tests、wire-tests、local-communication、local-atropine、paired-scheduling、train-candidates、atropine-delayed、atropine-owner-exit 和 learning-gated 均通过。其训练权重重建哈希与归档参考哈希不同，虽然当前验收未将二者相等设为硬条件，仍应作为 C07/C10 模型复现审计项单独跟踪，不在此处宣称权重逐字节复现。
+C10 acceptance.json 状态为 passed；main-tests、scheduling-tests、wire-tests、local-communication、local-atropine、paired-scheduling、train-candidates、atropine-delayed、atropine-owner-exit 和 learning-gated 均通过。较早的 run 46630567467 中，重建权重哈希为 `6f35629b61148b3f17d97537a5355ab5652c2401dca0679f66c40c1b61d0074d`，与归档参考哈希不同；最新 run 46631431127 中，重建与归档哈希均为 `577f457e0fb252916264c0bb674569854a7782e026489afb201d97a868bde602`。由于两次运行出现不一致，当前最新结果与归档一致，但仍需对固定提交重复运行，才能把逐字节权重可复现性作为稳定结论。
 
 证据：
 - Workflow: https://github.com/W-create-user/L3-/actions/runs/46630597514
