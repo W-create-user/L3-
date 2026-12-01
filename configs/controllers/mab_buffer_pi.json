@@ -1,0 +1,42 @@
+{
+  "schema_version": "MAbBufferPI/1.0",
+  "environment_id": "MAbEnvGym",
+  "variable": "buffer_height",
+  "unit": "dm",
+  "coordinate": "physical_projection",
+  "setpoint_dm": 15.0,
+  "target_tolerance_dm": 0.05,
+  "horizon_steps": 10,
+  "hold_steps": 3,
+  "sampling_period_min": 60.0,
+  "kp_L_min_per_dm": 0.2777777777777778,
+  "ki_L_min_per_dm_min": 0.0000462962962962963,
+  "kd_L_min_min_per_dm": 0.0,
+  "initial_buffer_offset_dm": 0.3,
+  "tuning_seed": 1610,
+  "evaluation_seeds": [
+    1611,
+    1612
+  ],
+  "evaluation_initial_buffer_offsets_dm": {
+    "1611": 0.15,
+    "1612": -0.2
+  },
+  "gain_basis": {
+    "kind": "source_reproduced_PI_candidate",
+    "reference": "l3_system/monitoring/b05_supervised.py: MAbEnvGym normal-trajectory generator uses kp=0.2777777777777778 and ki=4.62962962962963e-05; BufferLevelPID commits only acknowledged actions",
+    "controller_source": "l3_system/execution/controllers/policies.py",
+    "setpoint_basis": "D24 mAb buffer model target in configs/goals/mab_public_buffer_goal.json",
+    "sampling_basis": "MAbAdapter.metadata.sampling_period",
+    "reviewed_on": "2026-12-01",
+    "status": "research_candidate_not_production_tuned"
+  },
+  "scope": {
+    "controlled_variable": "mAb buffer height only",
+    "controlled_action_index": 7,
+    "action_semantics": "buffer outlet flow, L/min after ActionCoordinates.to_physical",
+    "other_action_axes": "held at source steady-state vector; no claim of multi-unit control",
+    "production_acceptance": false,
+    "physical_safety_certified": false
+  }
+}
