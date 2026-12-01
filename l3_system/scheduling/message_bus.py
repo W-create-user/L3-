@@ -467,17 +467,21 @@ class MessageRouterCore:
                     if record["message"].get("execution_intent") is True:
                         if (record["session_id"] == session_id
                                 and now - record["delivered_at"] < self.delivery_lease_seconds):
-                            delivery_id = record["delivery_id"]
-                        else:
-                            self._mark_execution_unknown(
-                                message_id, record, "execution_delivery_lease_expired_or_session_changed"
-                            )
+                            # Do not hand the same unacknowledged execution intent
+                            # back on every poll. Once its lease expires, the result
+                            # is unknown and must be reconciled rather than replayed.
                             continue
+                        self._mark_execution_unknown(
+                            message_id, record, "execution_delivery_lease_expired_or_session_changed"
+                        )
+                        continue
                     elif record["session_id"] == session_id:
                         if now - record["delivered_at"] < self.delivery_lease_seconds:
-                            delivery_id = record["delivery_id"]
-                        else:
-                            delivery_id = None
+                            # Keep the in-flight delivery invisible to this session
+                            # until ACK or lease expiry; otherwise a second receive()
+                            # can make one queued task look like two deliveries.
+                            continue
+                        delivery_id = None
                     else:
                         # Non-execution coordination messages are at-least-once.
                         delivery_id = None
