@@ -403,7 +403,7 @@ def execute_awarded_subtask(*, parent_task, c_task, assignment, scheduler,
 def run_live(*, goal="执行一次仿真控制任务", source_dir=None, seed=1101,
              max_steps=60, output_dir=None, cycles=1, scenario="normal",
              environment="AtropineEnvGym", goal_spec=None, goal_registry=None, timeout_seconds=None,
-             bid_provider=None, controller="reference", process_rules=None,
+             bid_provider=None, worker_registry=None, controller="reference", process_rules=None,
              allow_experimental_rules=False, llm_intent=False):
     if type(cycles) is not int or cycles < 1:
         raise ValueError("cycles must be a positive integer")
@@ -436,8 +436,11 @@ def run_live(*, goal="执行一次仿真控制任务", source_dir=None, seed=110
             executor = ExecutionAgent(adapter, log_path=out / "B_events.jsonl")
             executor.reset(seed=seed)
             from l3_system.runtime import MultiAgentSystem
-            system = MultiAgentSystem(executor=executor, monitor=monitor,
-                                      event_path=out / "events.jsonl", bid_provider=bid_provider)
+            system = MultiAgentSystem(
+                executor=executor, monitor=monitor,
+                event_path=out / "events.jsonl", bid_provider=bid_provider,
+                worker_registry=worker_registry,
+            )
             results = []
             if goal_spec is not None:
                 from l3_system.planning.goal_runtime import run_numeric_goal
