@@ -37,6 +37,8 @@ FROZEN_FILES = [
     "l3_system/tests/test_a05_agent_message_lifecycle.py",
     "l3_system/tests/test_a06_console_status.py",
     "l3_system/tests/test_a07_integration_freeze.py",
+    "experiments/freeze_a07_candidate.py",
+    "experiments/verify_a07_integration.py",
 ]
 
 
