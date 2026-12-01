@@ -65,7 +65,7 @@ class DecisionAgent:
             ],
         }
 
-    def create_task_from_natural_language(self, description, parser, *, context=None):
+    def create_task_from_natural_language(self, description, parser, *, context=None, allowed_task_types=None):
         """Use an explicitly configured LLM parser, then validate through local templates.
 
         Returns (Task, reasoning_receipt). The model only classifies and structures
@@ -73,12 +73,13 @@ class DecisionAgent:
         """
         if not callable(getattr(parser, "parse", None)):
             raise TypeError("parser must provide parse()")
-        goal = parser.parse(
-            description,
-            supported_task_types=tuple(self.templates),
-            context=context,
-        )
+        allowed = tuple(self.templates) if allowed_task_types is None else tuple(allowed_task_types)
+        if not allowed or any(kind not in self.templates for kind in allowed):
+            raise ValueError("Allowed LLM task types must be existing templates")
+        goal = parser.parse(description, supported_task_types=allowed, context=context)
         task = self.create_task(goal)
+        if task.task_type not in allowed:
+            raise ValueError("Model task is not permitted by the operator's execution scope")
         task.source = "llm_structured"
         receipt = getattr(parser, "last_receipt", None)
         if not isinstance(receipt, dict):

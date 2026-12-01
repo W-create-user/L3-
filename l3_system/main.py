@@ -70,7 +70,8 @@ def _default_action_generator(observation, action_space, attempt=0):
 
 def run_control_cycle(*, goal, executor, monitor, executor_id=EXECUTOR_ID,
                       scheduler=None, decision=None, action_generator=None, event_path=None,
-                      goal_cycle=None, bid_provider=None, llm_parser=None, stop_requested=None):
+                      goal_cycle=None, bid_provider=None, llm_parser=None, stop_requested=None,
+                      llm_read_only=False):
     """Run one HTN chain. Every awarded stage returns terminal feedback to C.
 
     B owns pending ActionRequests and invalidates them on use/reset. D reviews
@@ -93,8 +94,8 @@ def run_control_cycle(*, goal, executor, monitor, executor_id=EXECUTOR_ID,
             raise ValueError("LLM intent parsing requires a natural-language string")
         llm_task, llm_receipt = decision.create_task_from_natural_language(
             goal, llm_parser,
-            context={"environment_id": metadata.get("environment_id"),
-                     "supported_task_types": sorted(decision.templates)},
+            context={"environment_id": metadata.get("environment_id")},
+            allowed_task_types=("inspect_state",) if llm_read_only else None,
         )
         parent = decision.task_to_dict(llm_task)
     else:
@@ -405,7 +406,7 @@ def run_live(*, goal="执行一次仿真控制任务", source_dir=None, seed=110
                 result = system.run_cycle(
                     goal="检查当前仿真状态" if scenario == "inspect" else goal,
                     action_generator=(lambda obs, space, attempt: space.high.astype(float) + 1) if scenario == "reject" else None,
-                    llm_parser=llm_parser)
+                    llm_parser=llm_parser, llm_read_only=llm_parser is not None and scenario == "inspect")
                 results.append(result)
                 if result["summary"]["run_status"] != "completed":
                     break

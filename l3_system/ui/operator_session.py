@@ -110,29 +110,34 @@ class OperatorSession:
             self.last_goal_result = None
         self.updated_at = datetime.now(timezone.utc).isoformat()
 
-    def plan(self, description):
+    def plan(self, description, *, scope="inspect_state"):
         if self.llm_parser is None or self.system.state != "autonomous":
             raise RuntimeError("LLM planning is unavailable in this session state")
         self.proposal = None
+        if scope not in ("inspect_state", "supervised_control"):
+            raise ValueError("请选择有效的任务权限")
         task, receipt = self.system.decision.create_task_from_natural_language(
             description, self.llm_parser,
-            context={"environment_id": self.environment, "numeric_goal_configured": self.goal is not None})
+            context={"environment_id": self.environment, "numeric_goal_configured": self.goal is not None},
+            allowed_task_types=("inspect_state",) if scope == "inspect_state" else None)
         if task.task_type == "control_cycle" and self.goal is not None and self.adapter.step_count != 0:
             raise RuntimeError("Start a fresh episode before planning another numeric goal")
         self.system._transition(self.system.state, "llm_plan_previewed",
-                                task_id=task.task_id, reasoning_receipt=receipt)
+                                task_id=task.task_id, task_type=task.task_type, operator_scope=scope,
+                                reasoning_receipt=receipt)
         self.proposal = {"task": task, "receipt": receipt, "binding": self.confirmation_key()}
 
-    def require_current_plan(self):
+    def require_current_plan(self, *, plan_id):
         if (self.proposal is None or self.proposal["binding"] != self.confirmation_key()
-                or self.system.state != "autonomous"):
-            raise RuntimeError("Generate a fresh plan before confirming execution")
+                or self.system.state != "autonomous"
+                or plan_id != self.proposal["task"].task_id):
+            raise RuntimeError("Confirm the current task preview before execution")
 
-    def cycle(self, *, stop_requested=None):
+    def cycle(self, *, stop_requested=None, plan_id=None):
         task_type = None
         proposal = None
         if self.llm_parser is not None:
-            self.require_current_plan()
+            self.require_current_plan(plan_id=plan_id)
             proposal, self.proposal = self.proposal, None
             task = proposal["task"]
             task_type = task.task_type

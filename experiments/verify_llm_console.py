@@ -34,7 +34,7 @@ def verify(output):
                                 llm_parser=parser).test_client()
 
             def post(operation, **fields):
-                form = dict(re.findall(r'name="(token|revision)" value="([^"]+)"',
+                form = dict(re.findall(r'name="(token|revision|plan_id)" value="([^"]+)"',
                                        client.get('/').text))
                 return client.post('/' + operation, data={**form, **fields})
 
@@ -43,7 +43,8 @@ def verify(output):
                 ('执行现有的受监管仿真控制任务。', 'control_cycle', 3 if goal else 1),
             ):
                 before = adapter.step_calls
-                assert post('plan', task_description=prompt).status_code == 303
+                assert post('plan', task_description=prompt,
+                            task_scope='supervised_control' if expected_steps else 'inspect_state').status_code == 303
                 receipt = parser.last_receipt
                 assert receipt and receipt.get('task_type') == expected_type, receipt
                 assert adapter.step_calls == before

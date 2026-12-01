@@ -96,7 +96,8 @@ class MultiAgentSystem:
             "takeover_requests": handled,
         }
 
-    def run_cycle(self, goal='执行一次仿真控制任务', *, action_generator=None, goal_cycle=None, llm_parser=None, stop_requested=None):
+    def run_cycle(self, goal='执行一次仿真控制任务', *, action_generator=None, goal_cycle=None, llm_parser=None, stop_requested=None,
+                  llm_read_only=False):
         from l3_system.main import run_control_cycle
         if self.transport_router is not None:
             self.consume_transport_events(self.transport_router)
@@ -113,7 +114,7 @@ class MultiAgentSystem:
                     action_generator=generator, event_path=self.event_path, goal_cycle=goal_cycle,
                     **({"stop_requested": stop_requested} if stop_requested is not None else {}),
                     **({"bid_provider": self.bid_provider} if self.bid_provider else {}),
-                    **({"llm_parser": llm_parser} if llm_parser is not None else {}))
+                    **({"llm_parser": llm_parser, "llm_read_only": llm_read_only} if llm_parser is not None else {}))
                 attempts.append(result)
                 self.history.append(result)
                 if self.transport_router is not None:
