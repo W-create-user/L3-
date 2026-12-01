@@ -1,0 +1,117 @@
+{
+  "schema_version": "B03B04PublicRunEvidence/1.0",
+  "review_date": "2026-12-01",
+  "source_commit": "36e38273d7f6e74b815a8eee222a0058abf4ab45",
+  "workflow": {
+    "run_id": 46589601662,
+    "url": "https://github.com/W-create-user/L3-/actions/runs/46589601662",
+    "conclusion": "success",
+    "artifact_id": 15458662573,
+    "artifact_name": "b03-b04-mab-control-evidence",
+    "artifact_sha256": "2ce7a7084e0833470bac141a140094d3727c3c8b14814ecc3732cc97717241a5",
+    "artifact_size_bytes": 7312665
+  },
+  "b03_b02": {
+    "status": "passed",
+    "mab_steady": {
+      "seed": 1610,
+      "successful_steps": 10,
+      "final_buffer_error_dm": 0.0,
+      "no_step_on_rejection": true,
+      "no_step_on_replay": true
+    },
+    "pi_training_candidate": {
+      "seed": 1610,
+      "initial_offset_dm": 0.3,
+      "successful_steps": 10,
+      "final_error_dm": -0.0032424714130847576,
+      "integrated_absolute_error_dm_min": 4.319285406883004,
+      "goal_achieved": true,
+      "saturation_count": 0
+    },
+    "pi_evaluation_runs": [
+      {
+        "seed": 1611,
+        "initial_offset_dm": 0.15,
+        "successful_steps": 10,
+        "final_error_dm": -0.0016205204507215853,
+        "integrated_absolute_error_dm_min": 2.159248607566049,
+        "goal_achieved": true
+      },
+      {
+        "seed": 1612,
+        "initial_offset_dm": -0.2,
+        "successful_steps": 10,
+        "final_error_dm": 0.0021646832482602463,
+        "integrated_absolute_error_dm_min": 2.88052536563697,
+        "goal_achieved": true
+      }
+    ],
+    "atropine_authorized_layout_checks": 3,
+    "note": "These are public research seeds and a source-bound controller candidate, not a formal blind holdout or production acceptance."
+  },
+  "b04_control_study": {
+    "status": "script_completed",
+    "pi_runs": [
+      {
+        "name": "PI_train",
+        "seed": 1610,
+        "initial_offset_dm": 0.3,
+        "goal_achieved": true,
+        "step_calls": 3,
+        "successful_steps": 3,
+        "final_error_dm": -0.0024000814154927497,
+        "integrated_absolute_error_dm_min": 2.926028543205703,
+        "saturation_count": 0
+      },
+      {
+        "name": "PI_holdout_positive",
+        "seed": 1611,
+        "initial_offset_dm": 0.15,
+        "goal_achieved": true,
+        "step_calls": 3,
+        "successful_steps": 3,
+        "final_error_dm": -0.0012016021816005917,
+        "integrated_absolute_error_dm_min": 1.4633303945225862,
+        "saturation_count": 0
+      },
+      {
+        "name": "PI_holdout_negative",
+        "seed": 1612,
+        "initial_offset_dm": -0.2,
+        "goal_achieved": true,
+        "step_calls": 3,
+        "successful_steps": 3,
+        "final_error_dm": 0.0016046077363505162,
+        "integrated_absolute_error_dm_min": 1.9505946262911777,
+        "saturation_count": 0
+      }
+    ],
+    "source_steady_baseline": {
+      "goal_achieved": false,
+      "status": "failed",
+      "reason": "goal_not_met_by_deadline",
+      "step_calls": 10,
+      "final_error_dm": 0.2999997138977051,
+      "integrated_absolute_error_dm_min": 179.99982833862305
+    },
+    "space_midpoint_baseline": {
+      "goal_achieved": false,
+      "status": "failed",
+      "reason": "environment_error",
+      "step_calls": 1,
+      "successful_steps": 0,
+      "failure_reason": "mAb error reward, invalid observation or missing advance"
+    },
+    "all_c_locks_released": true,
+    "MPC_enabled": false
+  },
+  "limits": [
+    "Single mAb buffer-height control only; other action axes remain at source steady-state values.",
+    "The PI runs do not demonstrate upstream/downstream multi-unit control or MADDPG.",
+    "The midpoint baseline failure is retained; it is not excluded or relabelled as a valid control run.",
+    "No energy metric or product-quality metric was measured in this study.",
+    "No physical safety certification or production acceptance is established.",
+    "The B04 positive and negative initial offsets are small public research evaluation cases, not the formal D07 blind holdout."
+  ]
+}

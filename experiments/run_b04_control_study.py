@@ -23,7 +23,7 @@ def make_goal(config,registry,name):
 
 def main():
     p=argparse.ArgumentParser(description=__doc__);p.add_argument('--output',type=Path,required=True);a=p.parse_args();a.output.mkdir(parents=True,exist_ok=False)
-    config=json.loads((ROOT/'configs/controllers/mab_buffer_pi.json').read_text());registry=json.loads((ROOT/'configs/environments/mab_physical_registry.json').read_text())
+    config=json.loads((ROOT/'configs/controllers/mab_buffer_pi.json').read_text());registry=json.loads((ROOT/'configs/goals/mab_public_buffer_registry.json').read_text())
     cases=[('PI_train',1610,.3,'PI'),('PI_holdout_positive',1611,.15,'PI'),('PI_holdout_negative',1612,-.2,'PI'),
            ('source_steady',1610,.3,'steady'),('space_midpoint',1610,.3,'midpoint')]
     summary={'research_only':True,'production_acceptance':False,'control_config_sha256':hashlib.sha256((ROOT/'configs/controllers/mab_buffer_pi.json').read_bytes()).hexdigest(),

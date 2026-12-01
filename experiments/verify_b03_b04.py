@@ -19,7 +19,7 @@ def main():
     p=argparse.ArgumentParser(description=__doc__);p.add_argument('--output',type=Path,required=True);args=p.parse_args()
     args.output.mkdir(parents=True,exist_ok=False)
     config=json.loads((ROOT/'configs/controllers/mab_buffer_pi.json').read_text())
-    registry=json.loads((ROOT/'configs/environments/mab_physical_registry.json').read_text())
+    registry=json.loads((ROOT/'configs/goals/mab_public_buffer_registry.json').read_text())
     summary={'success':False,'research_only':True,'R03_runtime_enabled':False,'physical_safety_verified':False,
              'config_sha256':hashlib.sha256((ROOT/'configs/controllers/mab_buffer_pi.json').read_bytes()).hexdigest(),
              'runs':[],'limitations':['No approved mAb production goal or physical safety fence','PI is a research candidate, not a trained production controller','No MPC solver/controller acceptance']}
