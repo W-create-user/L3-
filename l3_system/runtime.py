@@ -36,10 +36,17 @@ class MultiAgentSystem:
         record = {'timestamp': datetime.now(timezone.utc).isoformat(),
                   'event': 'system_state_changed', 'previous_state': self.state,
                   'state': state, 'reason': reason, **context}
-        if self.event_path:
-            self.event_path.parent.mkdir(parents=True, exist_ok=True)
-            with self.event_path.open('a', encoding='utf-8') as stream:
-                stream.write(json.dumps(record, ensure_ascii=False, allow_nan=False) + '\n')
+        try:
+            if self.event_path:
+                self.event_path.parent.mkdir(parents=True, exist_ok=True)
+                with self.event_path.open('a', encoding='utf-8') as stream:
+                    stream.write(json.dumps(record, ensure_ascii=False, allow_nan=False) + '\n')
+        except Exception as exc:
+            self.state = 'takeover_requested'
+            self.transitions.append({**record, 'state': self.state, 'reason': 'state_audit_failed',
+                                     'requested_reason': reason, 'error_type': type(exc).__name__,
+                                     'persisted': False})
+            raise
         self.transitions.append(record)
         self.state = state
 
@@ -89,7 +96,7 @@ class MultiAgentSystem:
             "takeover_requests": handled,
         }
 
-    def run_cycle(self, goal='执行一次仿真控制任务', *, action_generator=None, goal_cycle=None, llm_parser=None):
+    def run_cycle(self, goal='执行一次仿真控制任务', *, action_generator=None, goal_cycle=None, llm_parser=None, stop_requested=None):
         from l3_system.main import run_control_cycle
         if self.transport_router is not None:
             self.consume_transport_events(self.transport_router)
@@ -104,6 +111,7 @@ class MultiAgentSystem:
                     goal=goal, executor=self.executor, monitor=self.monitor,
                     scheduler=self.scheduler, decision=self.decision,
                     action_generator=generator, event_path=self.event_path, goal_cycle=goal_cycle,
+                    **({"stop_requested": stop_requested} if stop_requested is not None else {}),
                     **({"bid_provider": self.bid_provider} if self.bid_provider else {}),
                     **({"llm_parser": llm_parser} if llm_parser is not None else {}))
                 attempts.append(result)
@@ -174,7 +182,16 @@ class MultiAgentSystem:
         self.executor.adapter.require_ready()
         if self.executor.adapter.done:
             raise RuntimeError('Episode ended; explicitly reset to begin a new episode')
-        review = self.monitor.check_observation(self.executor.get_observation())
+        adapter = self.executor.adapter
+        metadata = getattr(adapter, 'metadata', {})
+        if metadata.get('observation_return') == 'source_clipped_to_model_Box_not_a_safety_limit':
+            accessor = getattr(self.executor, 'get_safety_observation', None)
+            if not callable(accessor):
+                raise RuntimeError('Current pre-clip safety evidence is unavailable')
+            observation = accessor()
+        else:
+            observation = self.executor.get_observation()
+        review = self.monitor.check_observation(observation)
         if not review['approved']:
             raise RuntimeError('Observation validation failed; takeover remains active')
         if router is not None and getattr(router, "takeover_required", False):
