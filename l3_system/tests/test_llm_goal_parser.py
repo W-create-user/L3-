@@ -69,7 +69,9 @@ class LLMGoalParserTests(unittest.TestCase):
         self.assertEqual(parser.last_receipt["status"], "clarification_required")
 
     def test_unsupported_task_type_and_nonempty_constraints_are_rejected(self):
-        for changes in ({"task_type": "shutdown_plant"}, {"constraints": {"setpoint": 15}}):
+        for changes in ({"task_type": "shutdown_plant"}, {"constraints": {"setpoint": 15}},
+                        {"preconditions": ["temperature_valid"]},
+                        {"completion_criteria": ["buffer_recovered"]}):
             task = {**self.task, **changes}
             parser, _ = self.parser({"status": "ready", "clarification_question": None, "task": task})
             with self.assertRaises(LLMRequestError):
