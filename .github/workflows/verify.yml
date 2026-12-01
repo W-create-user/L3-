@@ -72,6 +72,36 @@ jobs:
           path: outputs/c-acceptance/
           if-no-files-found: ignore
 
+  b04-mab-control:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+          cache: pip
+          cache-dependency-path: requirements-a-release.txt
+      - name: Install mAb release dependencies
+        run: python -m pip install -r requirements-a-release.txt
+      - run: python -m pip check
+      - name: Install and probe the pinned SMPL mAb environment
+        run: python -m experiments.setup_a_mab
+      - name: Reproduce B02/B03 gates and B04 PI control study
+        env:
+          OPENBLAS_NUM_THREADS: '1'
+          OMP_NUM_THREADS: '1'
+          MKL_NUM_THREADS: '1'
+        run: |
+          python -m experiments.verify_b03_b04 --output outputs/b03-b04
+          python -m experiments.run_b04_control_study --output outputs/b04-control-study
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: b03-b04-mab-control-evidence
+          path: outputs/
+          if-no-files-found: ignore
+
   fusion-cpu:
     runs-on: ubuntu-latest
     timeout-minutes: 15
