@@ -1,0 +1,97 @@
+import unittest
+
+from l3_system.runtime import MultiAgentSystem
+from l3_system.scheduling.message_bus import MessageRouterCore
+
+
+class ManualClock:
+    def __init__(self):
+        self.mono = 1.0
+        self.wall = 1_800_000_000.0
+    def monotonic(self):
+        return self.mono
+    def time(self):
+        return self.wall
+    def advance(self, seconds):
+        self.mono += seconds
+        self.wall += seconds
+
+
+class FakeAdapter:
+    done = False
+    def require_ready(self):
+        return True
+
+
+class FakeExecutor:
+    def __init__(self):
+        self.adapter = FakeAdapter()
+        self._pending = None
+    def get_observation(self):
+        return [0.0]
+    def reset(self, seed=1101):
+        return [0.0]
+
+
+class FakeMonitor:
+    demo_mode = False
+    def check_observation(self, observation):
+        return {"approved": True}
+
+
+class TransportTakeoverBridgeTests(unittest.TestCase):
+    def setUp(self):
+        self.clock = ManualClock()
+        self.router = MessageRouterCore(
+            heartbeat_timeout_seconds=2.0,
+            clock=self.clock.monotonic,
+            wall_clock=self.clock.time,
+        )
+        self.client_session = self.router.handle({
+            "request_id": "register-B",
+            "operation": "register",
+            "role": "B",
+            "session_id": None,
+        })
+        self.assertEqual(self.client_session["status"], "registered")
+        self.system = MultiAgentSystem(
+            executor=FakeExecutor(),
+            monitor=FakeMonitor(),
+        )
+
+    def test_agent_loss_latches_runtime_and_blocks_next_cycle(self):
+        self.clock.advance(2.1)
+        self.router.sweep()
+        result = self.system.consume_transport_events(self.router)
+        self.assertEqual(result["events_consumed"], 1)
+        self.assertEqual(result["system_state"], "takeover_requested")
+        self.assertEqual(self.system.transitions[-1]["reason"], "agent_transport_lost")
+        with self.assertRaisesRegex(RuntimeError, "Human confirmation"):
+            self.system.run_cycle()
+
+        # Re-registering the process does not silently clear the takeover latch.
+        restarted = self.router.handle({
+            "request_id": "register-B-restart",
+            "operation": "register",
+            "role": "B",
+            "session_id": None,
+        })
+        self.assertEqual(restarted["status"], "registered")
+        self.assertTrue(self.router.takeover_required)
+        self.assertEqual(self.system.state, "takeover_requested")
+
+    def test_human_resume_clears_router_latch_only_after_runtime_checks(self):
+        self.clock.advance(2.1)
+        self.router.sweep()
+        self.system.consume_transport_events(self.router)
+        result = self.system.resume(
+            operator="test-operator",
+            reason="verified process restart and reconciled outstanding work",
+        )
+        self.assertEqual(result["system_state"], "autonomous")
+        self.assertFalse(self.router.takeover_required)
+        self.assertEqual(self.router.takeover_acknowledgements[-1]["operator"], "test-operator")
+
+
+if __name__ == "__main__":
+    unittest.main()
