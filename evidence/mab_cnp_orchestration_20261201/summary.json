@@ -1,0 +1,77 @@
+{
+  "schema_version": "MAbCNPOrchestrationEvidence/1.0",
+  "review_date": "2026-12-01",
+  "source_commit": "34183edc3b38c27818223cae92fc82015337ff36",
+  "workflow": {
+    "name": "Verify four-agent prototype",
+    "run_id": 46597228407,
+    "url": "https://github.com/W-create-user/L3-/actions/runs/46597228407",
+    "status": "completed",
+    "conclusion": "success",
+    "jobs": {
+      "contracts (3.11)": "success",
+      "contracts (3.12)": "success",
+      "b04-mab-control": "success",
+      "c-deliverables": "success",
+      "fusion-cpu": "success"
+    }
+  },
+  "artifact": {
+    "id": 15462341492,
+    "name": "b03-b04-mab-control-evidence",
+    "file_name": "mab-cnp-orchestration-hold3-mainline.zip",
+    "size_bytes": 8395673,
+    "sha256": "11c59e24434b80a81d7aa89250c462907a3fd2c0fa40b73e4dfd2fb0d9662e85",
+    "contains": [
+      "mab-cnp-orchestration/result.json",
+      "mab-cnp-orchestration/summary.json",
+      "mab-cnp-orchestration/B_events.jsonl",
+      "mab-joint-gateway/records.json",
+      "b03-b04/trajectories and summary",
+      "b04-control-study/results and response_curves.png"
+    ]
+  },
+  "mab_cnp_orchestration": {
+    "success": true,
+    "seed": 1610,
+    "initial_buffer_offset_dm": 0.3,
+    "goal_range_dm": [14.95, 15.05],
+    "hold_steps_required": 3,
+    "hold_steps_observed": 3,
+    "cycle_count": 3,
+    "environment_step_calls": 3,
+    "buffer_heights_dm": [
+      15.299999713897705,
+      15.042806663971096,
+      15.003560397000173,
+      14.997599918584507
+    ],
+    "final_buffer_error_dm": -0.0024000814154927497,
+    "wall_clock_seconds": 0.6277695659999978,
+    "A_plans_created": 3,
+    "C_component_awards": 9,
+    "C_terminal_feedback_receipts": 9,
+    "C_locks_released_each_cycle": true,
+    "B_single_step_per_cycle": true,
+    "D_reviews_completed": 3,
+    "all_four_supervisory_roles_exercised_each_cycle": true,
+    "process_component_policies": {
+      "upstream": "SMPL steady reference",
+      "buffer": "B04 BufferLevelPID local component",
+      "capture": "no-switch hold (0)"
+    },
+    "training_ready": false,
+    "C05_contract_confirmed": false,
+    "formal_holdout": false,
+    "production_acceptance": false,
+    "R03_runtime_enabled": false,
+    "takeover_required": false
+  },
+  "limitations": [
+    "One public research seed only; this is not the 30-seed formal holdout or the project-wide 90% success-rate acceptance.",
+    "The upstream component remains a steady reference; no closed-loop upstream MPC is active.",
+    "The capture component remains no-switch hold; no closed-loop capture switching policy is validated.",
+    "Each process component has one capability-matched in-process logical worker; no multi-candidate competition benefit or ZeroMQ multi-process execution is demonstrated.",
+    "The result is a buffer liquid-level hold test only; no mAb product-quality, energy, throughput or physical safety claim is established."
+  ]
+}
