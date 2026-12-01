@@ -75,8 +75,14 @@ class LLMGoalParser:
     def __init__(self, *, base_url=None, model=None, api_key=None,
                  timeout_seconds=15.0, opener=None):
         self.base_url = _validate_base_url(base_url or os.getenv("L3_LLM_BASE_URL", ""))
-        self.model = _nonempty(model or os.getenv("L3_LLM_MODEL", ""), "model")
-        self.api_key = _nonempty(api_key or os.getenv("L3_LLM_API_KEY", ""), "api_key")
+        model_value = model or os.getenv("L3_LLM_MODEL", "")
+        key_value = api_key or os.getenv("L3_LLM_API_KEY", "")
+        if not isinstance(model_value, str) or not model_value.strip():
+            raise LLMConfigurationError("model must be configured")
+        if not isinstance(key_value, str) or not key_value.strip():
+            raise LLMConfigurationError("api_key must be configured")
+        self.model = model_value.strip()
+        self.api_key = key_value.strip()
         if (isinstance(timeout_seconds, bool) or not isinstance(timeout_seconds, (int, float))
                 or not math.isfinite(timeout_seconds) or timeout_seconds <= 0):
             raise ValueError("timeout_seconds must be finite and positive")
