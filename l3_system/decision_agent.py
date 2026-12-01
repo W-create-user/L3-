@@ -65,6 +65,26 @@ class DecisionAgent:
             ],
         }
 
+    def create_task_from_natural_language(self, description, parser, *, context=None):
+        """Use an explicitly configured LLM parser, then validate through local templates.
+
+        Returns (Task, reasoning_receipt). The model only classifies and structures
+        intent; it never supplies actuator values, safety limits, or execution approval.
+        """
+        if not callable(getattr(parser, "parse", None)):
+            raise TypeError("parser must provide parse()")
+        goal = parser.parse(
+            description,
+            supported_task_types=tuple(self.templates),
+            context=context,
+        )
+        task = self.create_task(goal)
+        task.source = "llm_structured"
+        receipt = getattr(parser, "last_receipt", None)
+        if not isinstance(receipt, dict):
+            raise RuntimeError("LLM parser did not provide an auditable reasoning receipt")
+        return task, dict(receipt)
+
     def create_goal_plan(self, goal, registry, observation, history, *, capabilities, parent_plan_id=None):
         """Build a numeric-goal HTN without invoking the physical executor.
 

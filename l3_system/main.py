@@ -70,7 +70,7 @@ def _default_action_generator(observation, action_space, attempt=0):
 
 def run_control_cycle(*, goal, executor, monitor, executor_id=EXECUTOR_ID,
                       scheduler=None, decision=None, action_generator=None, event_path=None,
-                      goal_cycle=None, bid_provider=None):
+                      goal_cycle=None, bid_provider=None, llm_parser=None):
     """Run one HTN chain. Every awarded stage returns terminal feedback to C.
 
     B owns pending ActionRequests and invalidates them on use/reset. D reviews
@@ -84,8 +84,21 @@ def run_control_cycle(*, goal, executor, monitor, executor_id=EXECUTOR_ID,
     from l3_system.planning.goal_runtime import GoalDeadlineExceeded, GoalInterrupted
 
     decision = decision if decision is not None else DecisionAgent()
-    parent = (goal_cycle.parent_task() if goal_cycle is not None
-              else decision.task_to_dict(decision.create_task(goal)))
+    metadata = getattr(executor.adapter, "metadata", {})
+    llm_receipt = None
+    if goal_cycle is not None:
+        parent = goal_cycle.parent_task()
+    elif llm_parser is not None:
+        if not isinstance(goal, str):
+            raise ValueError("LLM intent parsing requires a natural-language string")
+        llm_task, llm_receipt = decision.create_task_from_natural_language(
+            goal, llm_parser,
+            context={"environment_id": metadata.get("environment_id"),
+                     "supported_task_types": sorted(decision.templates)},
+        )
+        parent = decision.task_to_dict(llm_task)
+    else:
+        parent = decision.task_to_dict(decision.create_task(goal))
     # Do not report a production goal as satisfied when its predicates have no
     # implementation. The finite MVP only verifies its documented task chain.
     if goal_cycle is None and (parent['preconditions']
@@ -97,7 +110,6 @@ def run_control_cycle(*, goal, executor, monitor, executor_id=EXECUTOR_ID,
     scheduler = scheduler if scheduler is not None else SchedulingAgent()
     scheduler.register_tasks(tasks)
     checker = make_d_safety_checker(monitor)
-    metadata = getattr(executor.adapter, "metadata", {})
     is_mab = metadata.get("environment_id") == "MAbEnvGym"
     if action_generator is not None:
         generator, controller_note = action_generator, "Caller-supplied simulation policy."
@@ -119,6 +131,9 @@ def run_control_cycle(*, goal, executor, monitor, executor_id=EXECUTOR_ID,
         if event_file:
             with event_file.open("a", encoding="utf-8") as stream:
                 stream.write(json.dumps(record, ensure_ascii=False, allow_nan=False) + "\n")
+    if llm_receipt is not None:
+        emit("llm_intent_structured", task_source=parent.get("source"),
+             reasoning_receipt=llm_receipt)
     before = executor.adapter.step_calls
     observation = goal_cycle.observation if goal_cycle is not None else None
     request = review = execution = None
@@ -334,11 +349,15 @@ def run_live(*, goal="执行一次仿真控制任务", source_dir=None, seed=110
              max_steps=60, output_dir=None, cycles=1, scenario="normal",
              environment="AtropineEnvGym", goal_spec=None, goal_registry=None, timeout_seconds=None,
              bid_provider=None, controller="reference", process_rules=None,
-             allow_experimental_rules=False):
+             allow_experimental_rules=False, llm_intent=False):
     if type(cycles) is not int or cycles < 1:
         raise ValueError("cycles must be a positive integer")
     if scenario not in {"normal", "reject", "inspect"}:
         raise ValueError("Unknown scenario")
+    if type(llm_intent) is not bool:
+        raise ValueError("llm_intent must be boolean")
+    if llm_intent and (goal_spec is not None or environment != "AtropineEnvGym" or scenario == "reject" or cycles != 1):
+        raise ValueError("LLM intent mode currently supports Atropine task templates only; numeric goals and reject probes remain separate")
     if (goal_spec is None) != (goal_registry is None):
         raise ValueError("goal_spec and goal_registry must be supplied together")
     if goal_spec is not None and (scenario != "normal" or cycles != 1):
@@ -350,7 +369,11 @@ def run_live(*, goal="执行一次仿真控制任务", source_dir=None, seed=110
     out = Path(output_dir) if output_dir else Path("outputs") / (datetime.now().strftime("%Y%m%d_%H%M%S_") + uuid4().hex[:8])
     out.mkdir(parents=True, exist_ok=False)
     monitor = None
+    llm_parser = None
     try:
+        if llm_intent:
+            from l3_system.planning.llm_goal_parser import LLMGoalParser
+            llm_parser = LLMGoalParser()
         with open_environment(environment, source_dir=source_dir, max_steps=max_steps,
                               atropine_factory=EnvironmentAdapter) as adapter:
             monitor = build_monitor(adapter, rules_path=process_rules,
@@ -377,7 +400,8 @@ def run_live(*, goal="执行一次仿真控制任务", source_dir=None, seed=110
                     break
                 result = system.run_cycle(
                     goal="检查当前仿真状态" if scenario == "inspect" else goal,
-                    action_generator=(lambda obs, space, attempt: space.high.astype(float) + 1) if scenario == "reject" else None)
+                    action_generator=(lambda obs, space, attempt: space.high.astype(float) + 1) if scenario == "reject" else None,
+                    llm_parser=llm_parser)
                 results.append(result)
                 if result["summary"]["run_status"] != "completed":
                     break
@@ -409,6 +433,10 @@ def main(argv=None):
     parser.add_argument("--transport", choices=["local", "zmq"], default="local",
                         help="Local runtime or the Atropine ZeroMQ integration exercise")
     parser.add_argument("--scenario", choices=["normal", "reject", "inspect"], default="normal")
+    parser.add_argument("--goal", default="执行一次仿真控制任务",
+                        help="Natural-language task; use --llm-intent for configured LLM parsing")
+    parser.add_argument("--llm-intent", action="store_true",
+                        help="Use the configured LLM to structure intent into an existing DecisionAgent template")
     parser.add_argument("--source-dir", help="External SMPL source tree (defaults to vendor/smpl)")
     parser.add_argument("--seed", type=int, default=1101)
     parser.add_argument("--max-steps", type=int, default=60)
@@ -428,7 +456,7 @@ def main(argv=None):
                 or args.cycles != 1 or args.max_steps != 60 or args.source_dir
                 or args.goal_spec or args.goal_registry or args.goal_timeout is not None
                 or args.controller != "reference" or args.process_rules or args.allow_experimental_rules
-                or args.offline_preview or not args.output_dir):
+                or args.offline_preview or args.llm_intent or not args.output_dir):
             parser.error("ZeroMQ requires an output directory and supports the standard Atropine exercise only")
         from deliverables.C10.live import run as run_zmq
         out = Path(args.output_dir)
@@ -436,17 +464,20 @@ def main(argv=None):
         print((out / "summary.json").read_text(encoding="utf-8"))
         return
     if args.offline_preview:
-        goal = "检查当前仿真状态" if args.scenario == "inspect" else "执行一次仿真控制任务"
+        if args.llm_intent:
+            parser.error("--llm-intent requires a live API call; it is not available in offline preview")
+        goal = "检查当前仿真状态" if args.scenario == "inspect" else args.goal
         print(json.dumps(DecisionAgent.task_to_dict(DecisionAgent().create_task(goal)), ensure_ascii=False, indent=2))
         return
-    result = run_live(source_dir=args.source_dir, seed=args.seed, max_steps=args.max_steps,
+    result = run_live(goal=args.goal, source_dir=args.source_dir, seed=args.seed, max_steps=args.max_steps,
                       output_dir=args.output_dir, cycles=args.cycles, scenario=args.scenario,
                       environment=args.environment,
                       goal_spec=json.loads(args.goal_spec.read_text(encoding="utf-8")) if args.goal_spec else None,
                       goal_registry=json.loads(args.goal_registry.read_text(encoding="utf-8")) if args.goal_registry else None,
                       timeout_seconds=args.goal_timeout, controller=args.controller,
                       process_rules=args.process_rules,
-                      allow_experimental_rules=args.allow_experimental_rules)
+                      allow_experimental_rules=args.allow_experimental_rules,
+                      llm_intent=args.llm_intent)
     summary = result["summary"]
     print(json.dumps(summary, ensure_ascii=False, indent=2))
     if args.goal_spec:
