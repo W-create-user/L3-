@@ -1,0 +1,82 @@
+{
+  "schema_version": "C05-MAbActionPartition/0.1-draft",
+  "environment_id": "MAbEnvGym",
+  "action_coordinate": "physical_divided_by_uscale",
+  "action_size": 9,
+  "observation_size": 1970,
+  "training_enabled": false,
+  "C05_contract_confirmed": false,
+  "production_acceptance": false,
+  "physical_safety_verified": false,
+  "partition_basis": {
+    "environment_source": "vendor/smpl/smpl/envs/mabenv.py",
+    "process_model_source": "vendor/smpl/smpl/envs/helpers/mab_helpers.py",
+    "adapter_source": "l3_system/execution/mab_adapter.py",
+    "observation_layout": {
+      "upstream": "indices 0..16; 17 upstream state variables",
+      "buffer": "indices 17..18; liquid height and mAb concentration",
+      "capture": "indices 19..1969; 1951 downstream capture-column states"
+    },
+    "action_scale_source": "mab_helpers.py uscale",
+    "action_scale": [50.0, 50.0, 50.0, 50.0, 2000.0, 2000.0, 50.0, 50.0, 1.0],
+    "coordinate_rule": "physical_action[i] = submitted_action[i] * action_scale[i]"
+  },
+  "partitions": [
+    {
+      "actor_id": "upstream",
+      "process_unit": "integrated upstream bioreactor and separator",
+      "action_indices": [0, 1, 2, 3, 4, 5, 6],
+      "observation_indices": [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16],
+      "action_semantics": [
+        {"index": 0, "name": "F_in", "unit": "L/min", "description": "upstream inlet flow rate"},
+        {"index": 1, "name": "F_1", "unit": "L/min", "description": "bioreactor outlet flow rate"},
+        {"index": 2, "name": "F_r", "unit": "L/min", "description": "recycle flow rate"},
+        {"index": 3, "name": "F_2", "unit": "L/min", "description": "separator outlet flow and buffer inlet flow"},
+        {"index": 4, "name": "GLC_in", "unit": "mM", "description": "inlet glucose concentration"},
+        {"index": 5, "name": "GLN_in", "unit": "mM", "description": "inlet glutamine concentration"},
+        {"index": 6, "name": "Tc", "unit": "degC", "description": "coolant temperature"}
+      ],
+      "observation_semantics": "SMPL upstream state vector x[0:17]"
+    },
+    {
+      "actor_id": "buffer",
+      "process_unit": "buffer tank",
+      "action_indices": [7],
+      "observation_indices": [17],
+      "action_semantics": [
+        {"index": 7, "name": "F_out_bf", "unit": "L/min", "description": "buffer tank outlet flow; also capture-column feed flow"}
+      ],
+      "observation_semantics": "buffer liquid height x[17], physical projection unit dm"
+    },
+    {
+      "actor_id": "capture",
+      "process_unit": "downstream capture column switching",
+      "action_indices": [8],
+      "observation_indices": [1956],
+      "action_semantics": [
+        {"index": 8, "name": "column_switch", "unit": "binary", "description": "0 keeps the current column; 1 requests the source-model column switch"}
+      ],
+      "observation_semantics": "source switcher breakthrough signal x_down[-14], absolute observation index 19 + 1951 - 14 = 1956"
+    }
+  ],
+  "discrete_actions": {
+    "8": [0, 1]
+  },
+  "runtime_guards": {
+    "all_action_axes_must_be_covered_once": true,
+    "component_timeout_policy": "reject_cycle_no_default_action",
+    "duplicate_component_policy": "reject_cycle_no_step",
+    "stale_episode_policy": "reject_cycle_no_step",
+    "d_review_required_for_joint_action": true,
+    "one_execution_owner_thread": true,
+    "learning_eligible": false
+  },
+  "limitations": [
+    "The three actor_id values are process-unit component producers inside B's joint-action boundary; they are not the four supervisory agents A, B, C and D.",
+    "A creates the task, C schedules and reconciles component work, B owns the adapter and assembles the joint vector, and D reviews the complete vector before the only environment step.",
+    "This file defines an interface and least-privilege observation scope. It does not claim three independently trained or validated process controllers.",
+    "The upstream component is currently a reference-action interface in the joint-gateway probe; no L3-owned upstream MPC policy is activated by this configuration.",
+    "The capture component is currently a discrete switch-command interface. The probe uses the steady-state no-switch value; it does not validate a closed-loop capture-column switching policy.",
+    "C05 training-transition contract and D26 learning gate remain unapproved."
+  ]
+}
