@@ -71,6 +71,7 @@ jobs:
           python -m experiments.verify_zmq_gateway_execution --output outputs/zmq-gateway-execution
           python -m unittest l3_system.tests.test_a05_agent_message_lifecycle -v
           python -m experiments.verify_a07_integration --output outputs/a07-integration --manifest outputs/a07-candidate/manifest.json --require-zmq
+          python -m experiments.check_a08_formal_readiness --output outputs/a08-readiness --report-only
       - uses: actions/upload-artifact@v4
         if: always()
         with:
