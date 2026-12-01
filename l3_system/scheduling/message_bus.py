@@ -577,6 +577,10 @@ class _MessageClientBase:
         self.role = _nonempty(role, "role", 16)
         self.session_id = None
         self.closed = False
+        self._heartbeat_thread = None
+        self._heartbeat_stop = None
+        self.heartbeat_error = None
+        self.heartbeat_success_count = 0
 
     def register(self):
         response = self._request("register")
@@ -587,6 +591,51 @@ class _MessageClientBase:
     def heartbeat(self):
         self._ensure_open()
         return self._request("heartbeat")
+
+    def start_heartbeat_pump(self, interval_seconds):
+        self._ensure_registered()
+        if (isinstance(interval_seconds, bool)
+                or not isinstance(interval_seconds, (int, float))
+                or not math.isfinite(interval_seconds) or interval_seconds <= 0):
+            raise ValueError("interval_seconds must be finite and positive")
+        if self._heartbeat_thread is not None and self._heartbeat_thread.is_alive():
+            raise MessageBusError("Heartbeat pump is already running")
+        self.heartbeat_error = None
+        self.heartbeat_success_count = 0
+        self._heartbeat_stop = threading.Event()
+        self._heartbeat_thread = threading.Thread(
+            target=self._heartbeat_pump_main,
+            args=(float(interval_seconds),),
+            name=f"l3-heartbeat-{self.role}",
+            daemon=True,
+        )
+        self._heartbeat_thread.start()
+        return {"status": "started", "role": self.role, "interval_seconds": float(interval_seconds)}
+
+    def _heartbeat_pump_main(self, interval_seconds):
+        while not self._heartbeat_stop.wait(interval_seconds):
+            try:
+                response = self._request("heartbeat")
+                if response.get("status") != "heartbeat_ack":
+                    raise MessageBusError(
+                        "Heartbeat rejected: " + str(response.get("status"))
+                    )
+                self.heartbeat_success_count += 1
+            except Exception as error:
+                self.heartbeat_error = type(error).__name__ + ": " + str(error)
+                return
+
+    def stop_heartbeat_pump(self, timeout_seconds=5.0):
+        thread = self._heartbeat_thread
+        if thread is None:
+            return
+        if self._heartbeat_stop is not None:
+            self._heartbeat_stop.set()
+        thread.join(timeout_seconds)
+        if thread.is_alive():
+            raise MessageBusError("Heartbeat pump did not stop")
+        self._heartbeat_thread = None
+        self._heartbeat_stop = None
 
     def send(
         self,
@@ -649,6 +698,7 @@ class _MessageClientBase:
     def close(self, *, unregister=True):
         if self.closed:
             return
+        self.stop_heartbeat_pump()
         if unregister and self.session_id is not None:
             try:
                 self._request("unregister")
@@ -773,6 +823,55 @@ class ZmqMessageClient(_MessageClientBase):
             timeout_ms=self.timeout_ms,
             max_frame=self.max_frame,
         )
+
+    def _heartbeat_pump_main(self, interval_seconds):
+        endpoint = None
+
+        def connect():
+            identity = f"{self.role}:heartbeat:{uuid4().hex}".encode("ascii")
+            return ZmqDealerEndpoint(
+                address=self.address,
+                identity=identity,
+                timeout_ms=min(self.timeout_ms, 500),
+                max_frame=self.max_frame,
+            )
+
+        try:
+            endpoint = connect()
+            while not self._heartbeat_stop.wait(interval_seconds):
+                request_id = uuid4().hex
+                request = {
+                    "request_id": request_id,
+                    "operation": "heartbeat",
+                    "role": self.role,
+                    "session_id": self.session_id,
+                }
+                last_error = None
+                for attempt in range(min(self.max_retries, 1) + 1):
+                    try:
+                        endpoint.send(request)
+                        response = endpoint.receive()
+                        if response.get("request_id") != request_id:
+                            raise TransportError("Heartbeat response correlation mismatch")
+                        if response.get("status") != "heartbeat_ack":
+                            raise MessageBusError(
+                                "Heartbeat rejected: " + str(response.get("status"))
+                            )
+                        self.heartbeat_success_count += 1
+                        break
+                    except TransportTimeout as error:
+                        last_error = error
+                        endpoint.close()
+                        endpoint = connect()
+                else:
+                    raise TransportTimeout(
+                        f"Heartbeat timed out after retries: {last_error}"
+                    ) from last_error
+        except Exception as error:
+            self.heartbeat_error = type(error).__name__ + ": " + str(error)
+        finally:
+            if endpoint is not None:
+                endpoint.close()
 
     def _request(self, operation, **fields):
         self._ensure_open()
