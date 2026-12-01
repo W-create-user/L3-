@@ -1,0 +1,137 @@
+import time
+import unittest
+
+from l3_system.scheduling.message_bus import LocalMessageClient, MessageRouterCore
+
+
+class ManualClock:
+    def __init__(self):
+        self.mono = 10.0
+        self.wall = time.time()
+    def monotonic(self):
+        return self.mono
+    def time(self):
+        return self.wall
+    def advance(self, seconds):
+        self.mono += seconds
+        self.wall += seconds
+
+
+def send_task(client, *, message_id="m-1", payload=None, ttl=10.0):
+    return client.send(
+        "B",
+        payload if payload is not None else {"command": "inspect"},
+        kind="task",
+        task_id="task-1",
+        subtask_id="task-1:buffer",
+        attempt=1,
+        episode_id="episode-1",
+        state_version=3,
+        correlation_id="corr-1",
+        message_id=message_id,
+        ttl_seconds=ttl,
+    )
+
+
+class LocalMessageBusTests(unittest.TestCase):
+    def setUp(self):
+        self.clock = ManualClock()
+        self.core = MessageRouterCore(
+            heartbeat_timeout_seconds=2.0,
+            delivery_lease_seconds=0.5,
+            max_message_ttl_seconds=30.0,
+            clock=self.clock.monotonic,
+            wall_clock=self.clock.time,
+        )
+        self.a = LocalMessageClient(self.core, "A")
+        self.b = LocalMessageClient(self.core, "B")
+        self.assertEqual(self.a.register()["status"], "registered")
+        self.assertEqual(self.b.register()["status"], "registered")
+
+    def tearDown(self):
+        self.a.close()
+        self.b.close()
+
+    def test_send_deduplicates_and_ack_is_idempotent(self):
+        first = send_task(self.a)
+        duplicate = send_task(self.a)
+        conflicting = send_task(self.a, payload={"command": "shutdown"})
+        self.assertEqual(first["status"], "accepted")
+        self.assertEqual(duplicate["status"], "duplicate")
+        self.assertEqual(conflicting["status"], "conflicting_duplicate")
+
+        delivery = self.b.receive()
+        self.assertEqual(delivery["status"], "message")
+        message = delivery["message"]
+        self.assertEqual(message["message_id"], "m-1")
+        self.assertEqual(message["correlation_id"], "corr-1")
+        self.assertEqual(message["task_id"], "task-1")
+        self.assertEqual(message["subtask_id"], "task-1:buffer")
+        self.assertEqual(message["attempt"], 1)
+        self.assertEqual(message["episode_id"], "episode-1")
+        self.assertEqual(message["state_version"], 3)
+        self.assertEqual(message["delivery_attempt"], 1)
+
+        ack = self.b.ack(message["message_id"], message["delivery_id"])
+        duplicate_ack = self.b.ack(message["message_id"], message["delivery_id"])
+        self.assertEqual(ack["status"], "acked")
+        self.assertEqual(duplicate_ack["status"], "duplicate_ack")
+        self.assertEqual(self.b.receive()["status"], "empty")
+        stats = self.core.snapshot()
+        self.assertEqual(stats["acked_messages"], 1)
+        self.assertEqual(stats["duplicate_sends"], 1)
+        self.assertEqual(stats["duplicate_acks"], 1)
+
+    def test_reconnect_redelivers_unacked_message_with_new_delivery_attempt(self):
+        self.assertEqual(send_task(self.a)["status"], "accepted")
+        first = self.b.receive()["message"]
+        self.b.close(unregister=False)
+        replacement = LocalMessageClient(self.core, "B")
+        self.assertEqual(replacement.register()["status"], "identity_in_use")
+        self.clock.advance(2.1)
+        self.assertEqual(replacement.register()["status"], "registered")
+        second = replacement.receive()["message"]
+        self.assertEqual(second["message_id"], first["message_id"])
+        self.assertNotEqual(second["delivery_id"], first["delivery_id"])
+        self.assertEqual(second["delivery_attempt"], 2)
+        self.assertEqual(replacement.ack(second["message_id"], second["delivery_id"])["status"], "acked")
+        replacement.close()
+
+    def test_inactive_recipient_is_not_given_new_work(self):
+        self.b.close(unregister=False)
+        self.clock.advance(2.1)
+        result = send_task(self.a, message_id="offline")
+        self.assertEqual(result["status"], "recipient_unavailable")
+
+    def test_expired_message_is_not_delivered(self):
+        self.assertEqual(send_task(self.a, message_id="short", ttl=0.01)["status"], "accepted")
+        self.clock.advance(0.02)
+        self.assertEqual(self.b.receive()["status"], "empty")
+        self.assertEqual(self.core.snapshot()["expired_messages"], 1)
+
+    def test_request_id_replay_returns_cached_result_and_conflicting_reuse_is_rejected(self):
+        request = {
+            "request_id": "fixed-request",
+            "operation": "heartbeat",
+            "role": "A",
+            "session_id": self.a.session_id,
+        }
+        first = self.core.handle(request)
+        replay = self.core.handle(request)
+        conflict = self.core.handle({**request, "operation": "unregister"})
+        self.assertEqual(first, replay)
+        self.assertEqual(conflict["status"], "conflicting_request_id")
+
+    def test_heartbeat_and_role_identity_are_enforced(self):
+        other = LocalMessageClient(self.core, "A")
+        self.assertEqual(other.register()["status"], "identity_in_use")
+        other.close(unregister=False)
+        self.clock.advance(2.1)
+        self.assertEqual(self.a.heartbeat()["status"], "session_expired_or_invalid")
+        replacement = LocalMessageClient(self.core, "A")
+        self.assertEqual(replacement.register()["status"], "registered")
+        replacement.close()
+
+
+if __name__ == "__main__":
+    unittest.main()
