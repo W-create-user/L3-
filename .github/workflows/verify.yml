@@ -98,6 +98,7 @@ jobs:
           python -m experiments.verify_b03_b04 --output outputs/b03-b04
           python -m experiments.run_b04_control_study --output outputs/b04-control-study
           python -m experiments.verify_joint_gateway --output outputs/mab-joint-gateway
+          python -m experiments.verify_message_bus_gateway --output outputs/message-bus-gateway
           python -m experiments.verify_mab_cnp_orchestration --output outputs/mab-cnp-orchestration
       - uses: actions/upload-artifact@v4
         if: always()
