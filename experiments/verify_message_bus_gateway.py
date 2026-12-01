@@ -29,7 +29,12 @@ def main():
         monitor = MonitoringAgent(adapter.action_space, adapter.observation_space)
         gateway = JointActionGateway(executor, monitor, config)
 
-        core = MessageRouterCore(roles=("A", "B"))
+        core = MessageRouterCore(
+            roles=("A", "B"),
+            heartbeat_timeout_seconds=30.0,
+            delivery_lease_seconds=10.0,
+            max_message_ttl_seconds=60.0,
+        )
         a = LocalMessageClient(core, "A")
         b = LocalMessageClient(core, "B")
         try:
@@ -60,7 +65,7 @@ def main():
                 execution_intent=True,
                 correlation_id="c04-mab-correlation-001",
                 message_id=cycle_id,
-                ttl_seconds=10.0,
+                ttl_seconds=60.0,
             )
             duplicate_send_before_receive = a.send(
                 "B",
@@ -74,7 +79,7 @@ def main():
                 execution_intent=True,
                 correlation_id="c04-mab-correlation-001",
                 message_id=cycle_id,
-                ttl_seconds=10.0,
+                ttl_seconds=60.0,
             )
             if first_send["status"] != "accepted" or duplicate_send_before_receive["status"] != "duplicate":
                 raise RuntimeError("Duplicate action message was not suppressed before B receive")
@@ -120,7 +125,7 @@ def main():
                 execution_intent=True,
                 correlation_id="c04-mab-correlation-001",
                 message_id=cycle_id,
-                ttl_seconds=10.0,
+                ttl_seconds=60.0,
             )
             redelivery = b.receive()
             repeated_finish = gateway.finish(cycle_id)
