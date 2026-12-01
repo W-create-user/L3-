@@ -280,7 +280,7 @@ def run_control_cycle(*, goal, executor, monitor, executor_id=EXECUTOR_ID,
                 goal_cycle.require_ready(name)
             emit("assignment_awarded", subtask_id=sid, task_type=name,
                  bids=bids, assignment=assignment, ranked_bids=awarded.get("ranked_bids", []))
-            owner_role = ROLE_BY_AGENT.get(assignment["agent_id"])
+            owner_role = ROLE_BY_AGENT.get(assignment["winner_id"])
             if owner_role is None:
                 raise ValueError("Awarded agent has no A/B/C/D role mapping")
             route("C", "A", "assignment_awarded", task, {
