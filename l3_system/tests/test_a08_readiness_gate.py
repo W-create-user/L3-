@@ -12,6 +12,7 @@ class A08ReadinessGateTests(unittest.TestCase):
         self.assertFalse(report["formal_launch_attempted"])
         self.assertFalse(report["private_holdout_seed_list_accessed"])
         self.assertIn("formal_launch_not_authorized", codes)
+        self.assertIn("joint_request_launch_not_authorized", codes)
         self.assertIn("joint_signoffs_missing", codes)
         self.assertIn("holdout_access_isolation_unverified", codes)
         self.assertIn("formal_holdout_not_executed", codes)
