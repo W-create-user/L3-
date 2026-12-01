@@ -147,6 +147,9 @@ def main(argv=None):
     report = {
         "candidate_id": manifest.get("candidate_id"),
         "source_commit": source_commit,
+        "source_base_commit": manifest.get("source_base_commit"),
+        "source_branch_commit": manifest.get("source_branch_commit"),
+        "source_commit_parents": manifest.get("source_commit_parents", []),
         "manifest_sha256": manifest.get("manifest_sha256"),
         "created_at_utc": datetime.now(timezone.utc).isoformat(),
         "python_version": sys.version,
