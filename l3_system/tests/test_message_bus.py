@@ -17,7 +17,7 @@ class ManualClock:
         self.wall += seconds
 
 
-def send_task(client, *, message_id="m-1", payload=None, ttl=10.0):
+def send_task(client, *, message_id="m-1", payload=None, ttl=10.0, execution_intent=False):
     return client.send(
         "B",
         payload if payload is not None else {"command": "inspect"},
@@ -27,6 +27,7 @@ def send_task(client, *, message_id="m-1", payload=None, ttl=10.0):
         attempt=1,
         episode_id="episode-1",
         state_version=3,
+        execution_intent=execution_intent,
         correlation_id="corr-1",
         message_id=message_id,
         ttl_seconds=ttl,
@@ -100,6 +101,7 @@ class LocalMessageBusTests(unittest.TestCase):
     def test_inactive_recipient_is_not_given_new_work(self):
         self.b.close(unregister=False)
         self.clock.advance(2.1)
+        self.a.heartbeat()
         result = send_task(self.a, message_id="offline")
         self.assertEqual(result["status"], "recipient_unavailable")
 
@@ -108,6 +110,46 @@ class LocalMessageBusTests(unittest.TestCase):
         self.clock.advance(0.02)
         self.assertEqual(self.b.receive()["status"], "empty")
         self.assertEqual(self.core.snapshot()["expired_messages"], 1)
+
+    def test_execution_intent_becomes_unknown_on_role_loss_and_requires_human_ack(self):
+        self.assertEqual(send_task(self.a, execution_intent=True)["status"], "accepted")
+        delivered = self.b.receive()["message"]
+        self.assertTrue(delivered["execution_intent"])
+
+        # B exits after delivery but before its durable execution receipt/ack.
+        self.b.close(unregister=False)
+        self.clock.advance(2.1)
+        self.core.sweep()
+        record = self.core.messages[delivered["message_id"]]
+        self.assertEqual(record["status"], "outcome_unknown")
+        self.assertTrue(self.core.takeover_required)
+        events = self.core.drain_role_loss_events()
+        self.assertEqual(len(events), 1)
+        self.assertEqual(events[0]["role"], "B")
+        self.assertEqual(events[0]["execution_outcome_unknown_ids"], [delivered["message_id"]])
+
+        replacement_b = LocalMessageClient(self.core, "B")
+        self.assertEqual(replacement_b.register()["status"], "registered")
+        self.assertEqual(replacement_b.receive()["status"], "empty")
+
+        # A also missed its heartbeat while the simulated clock advanced.
+        replacement_a = LocalMessageClient(self.core, "A")
+        self.assertEqual(replacement_a.register()["status"], "registered")
+        blocked = send_task(replacement_a, message_id="blocked-action", execution_intent=True)
+        self.assertEqual(blocked["status"], "takeover_required")
+
+        audit = self.core.acknowledge_takeover(
+            operator="human-operator", reason="reconciled B process loss and unknown execution"
+        )
+        self.assertEqual(audit["events"], [events[0]["event_id"]])
+        self.assertFalse(self.core.takeover_required)
+        self.assertEqual(
+            send_task(replacement_a, message_id="new-action", execution_intent=True)["status"],
+            "accepted",
+        )
+        self.assertEqual(replacement_b.receive()["status"], "message")
+        replacement_a.close()
+        replacement_b.close()
 
     def test_request_id_replay_returns_cached_result_and_conflicting_reuse_is_rejected(self):
         request = {
