@@ -249,6 +249,8 @@ def run_control_cycle(*, goal, executor, monitor, executor_id=EXECUTOR_ID,
         status, reason, payload = "completed", None, {}
         dispatch_started = False
         collecting_bids = False
+        assignment = None
+        owner_role = None
         try:
             if sid not in {t["subtask_id"] for t in scheduler.ready_tasks()}:
                 raise DependencyBlocked("HTN dependency not completed")
@@ -519,9 +521,12 @@ def run_live(*, goal="执行一次仿真控制任务", source_dir=None, seed=110
              max_steps=60, output_dir=None, cycles=1, scenario="normal",
              environment="AtropineEnvGym", goal_spec=None, goal_registry=None, timeout_seconds=None,
              bid_provider=None, worker_registry=None, controller="reference", process_rules=None,
-             allow_experimental_rules=False, llm_intent=False):
+             allow_experimental_rules=False, llm_intent=False,
+             transport_backend=None):
     if type(cycles) is not int or cycles < 1:
         raise ValueError("cycles must be a positive integer")
+    if transport_backend not in {None, "local", "zmq"}:
+        raise ValueError("transport_backend must be None, 'local' or 'zmq'")
     if scenario not in {"normal", "reject", "inspect"}:
         raise ValueError("Unknown scenario")
     if type(llm_intent) is not bool:
@@ -540,6 +545,7 @@ def run_live(*, goal="执行一次仿真控制任务", source_dir=None, seed=110
     out.mkdir(parents=True, exist_ok=False)
     monitor = None
     llm_parser = None
+    message_transport = None
     try:
         if llm_intent:
             from l3_system.planning.llm_goal_parser import LLMGoalParser
@@ -550,11 +556,17 @@ def run_live(*, goal="执行一次仿真控制任务", source_dir=None, seed=110
                                     allow_experimental=allow_experimental_rules)
             executor = ExecutionAgent(adapter, log_path=out / "B_events.jsonl")
             executor.reset(seed=seed)
+            if transport_backend is not None:
+                from l3_system.scheduling.agent_transport import AgentMessageTransport
+                message_transport = AgentMessageTransport(
+                    backend=transport_backend,
+                    event_path=out / "agent_messages.jsonl",
+                )
             from l3_system.runtime import MultiAgentSystem
             system = MultiAgentSystem(
                 executor=executor, monitor=monitor,
                 event_path=out / "events.jsonl", bid_provider=bid_provider,
-                worker_registry=worker_registry,
+                worker_registry=worker_registry, message_transport=message_transport,
             )
             results = []
             if goal_spec is not None:
@@ -599,12 +611,15 @@ def run_live(*, goal="执行一次仿真控制任务", source_dir=None, seed=110
         (out / "run_error.json").write_text(json.dumps({"run_status": "blocked_or_failed",
             "exception_type": type(exc).__name__, "exception": str(exc)}, ensure_ascii=False, indent=2), encoding="utf-8")
         raise
+    finally:
+        if message_transport is not None:
+            message_transport.close()
 
 
 def main(argv=None):
     parser = argparse.ArgumentParser(description="四智能体 HTN → CNP → 安全监管 → SMPL 执行闭环")
     parser.add_argument("--transport", choices=["local", "zmq"], default="local",
-                        help="Local runtime or the Atropine ZeroMQ integration exercise")
+                        help="Route A/B/C/D lifecycle messages through the local or ZeroMQ message bus")
     parser.add_argument("--scenario", choices=["normal", "reject", "inspect"], default="normal")
     parser.add_argument("--goal", default="执行一次仿真控制任务",
                         help="Natural-language task; use --llm-intent for configured LLM parsing")
@@ -624,18 +639,6 @@ def main(argv=None):
     parser.add_argument("--process-rules", type=Path, help="Explicit environment-bound R-03 simulation rules")
     parser.add_argument("--allow-experimental-rules", action="store_true")
     args = parser.parse_args(argv)
-    if args.transport == "zmq":
-        if (args.environment != "AtropineEnvGym" or args.scenario != "normal"
-                or args.cycles != 1 or args.max_steps != 60 or args.source_dir
-                or args.goal_spec or args.goal_registry or args.goal_timeout is not None
-                or args.controller != "reference" or args.process_rules or args.allow_experimental_rules
-                or args.offline_preview or args.llm_intent or not args.output_dir):
-            parser.error("ZeroMQ requires an output directory and supports the standard Atropine exercise only")
-        from deliverables.C10.live import run as run_zmq
-        out = Path(args.output_dir)
-        run_zmq(out, seed=args.seed, timeout_ms=750, backend="atropine")
-        print((out / "summary.json").read_text(encoding="utf-8"))
-        return
     if args.offline_preview:
         if args.llm_intent:
             parser.error("--llm-intent requires a live API call; it is not available in offline preview")
@@ -650,7 +653,7 @@ def main(argv=None):
                       timeout_seconds=args.goal_timeout, controller=args.controller,
                       process_rules=args.process_rules,
                       allow_experimental_rules=args.allow_experimental_rules,
-                      llm_intent=args.llm_intent)
+                      llm_intent=args.llm_intent, transport_backend=args.transport)
     summary = result["summary"]
     print(json.dumps(summary, ensure_ascii=False, indent=2))
     if args.goal_spec:
