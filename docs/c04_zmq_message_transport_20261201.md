@@ -60,7 +60,7 @@ client.close()
 2. 每次已认证请求刷新 liveness；空闲 worker 必须在 heartbeat timeout 内主动调用 \`heartbeat()\`。
 3. 发送端以 request_id 重试相同 RPC；broker 对相同 request_id 返回缓存响应。相同 message_id、相同内容返回 duplicate；相同 ID、不同内容返回 conflicting_duplicate。
 4. 接收端按到达顺序取消息。不同 state_version 的先后顺序不代表任务新旧，消费者必须用 correlation_id、attempt 和 state_version 做自己的版本核验。
-5. 非执行类协调消息采用 at-least-once 语义；未确认消息在新 session 注册后可重投。消费者必须幂等处理。
+5. 非执行类协调消息采用 at-least-once 语义；同一 session 的投递租约到期或新 session 注册后可重投，并生成新的 delivery_id/attempt。消费者必须幂等处理。
 6. \`execution_intent=true\` 的消息必须由 B 在唯一执行网关完成状态对账并持久记录执行结果后才 ACK。若 B 在 ACK 前失联，消息进入 \`outcome_unknown\`，不自动重投，也不自动分配给其他 worker。
 7. 任一关键角色心跳超时，路由器产生 \`agent_lost\` 事件并锁存 \`takeover_required\`。执行意图消息结果未知时另附 \`execution_outcome_unknown\` 记录。
 8. 清除 takeover latch 前，必须完成未知执行结果对账，并确认所有必需角色重新注册。普通重连不会自动清除接管状态。
