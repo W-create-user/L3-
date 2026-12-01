@@ -47,6 +47,31 @@ jobs:
           path: outputs/
           if-no-files-found: ignore
 
+  c-deliverables:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+          cache: pip
+          cache-dependency-path: requirements-a-release.txt
+      - name: Install C acceptance dependencies
+        run: python -m pip install -r requirements-a-release.txt
+      - run: python -m pip check
+      - name: Reproduce C07 MADDPG fixture, C08 scheduling and C10 wire acceptance
+        env:
+          OPENBLAS_NUM_THREADS: '1'
+          OMP_NUM_THREADS: '1'
+        run: python -m deliverables.C10.acceptance --out outputs/c-acceptance
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: c-public-acceptance
+          path: outputs/c-acceptance/
+          if-no-files-found: ignore
+
   fusion-cpu:
     runs-on: ubuntu-latest
     timeout-minutes: 15
