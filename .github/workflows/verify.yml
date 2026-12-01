@@ -60,16 +60,19 @@ jobs:
       - name: Install C acceptance dependencies
         run: python -m pip install -r requirements-a-release.txt
       - run: python -m pip check
-      - name: Reproduce C07 MADDPG fixture, C08 scheduling and C10 wire acceptance
+      - name: Reproduce C07/C08/C10 acceptance and four-process C04 ZeroMQ transport
         env:
           OPENBLAS_NUM_THREADS: '1'
           OMP_NUM_THREADS: '1'
-        run: python -m deliverables.C10.acceptance --out outputs/c-acceptance
+        run: |
+          python -m deliverables.C10.acceptance --out outputs/c-acceptance
+          python -m experiments.verify_four_process_zmq --output outputs/four-process-zmq
+          python -m experiments.verify_zmq_gateway_execution --output outputs/zmq-gateway-execution
       - uses: actions/upload-artifact@v4
         if: always()
         with:
           name: c-public-acceptance
-          path: outputs/c-acceptance/
+          path: outputs/
           if-no-files-found: ignore
 
   b04-mab-control:
@@ -96,6 +99,7 @@ jobs:
           python -m experiments.verify_b03_b04 --output outputs/b03-b04
           python -m experiments.run_b04_control_study --output outputs/b04-control-study
           python -m experiments.verify_joint_gateway --output outputs/mab-joint-gateway
+          python -m experiments.verify_message_bus_gateway --output outputs/message-bus-gateway
           python -m experiments.verify_mab_cnp_orchestration --output outputs/mab-cnp-orchestration
       - uses: actions/upload-artifact@v4
         if: always()
