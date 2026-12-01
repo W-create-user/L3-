@@ -156,28 +156,55 @@ class MessageRouterCore:
             self.role_loss_events.clear()
             return copy.deepcopy(events)
 
-    def reconcile_unknown_executions(self, *, operator, reason, resolution):
+    def reconcile_unknown_executions(
+        self, *, operator, reason, resolution, message_ids=None,
+        evidence_ref=None, new_episode_id=None,
+    ):
         if not isinstance(operator, str) or not operator.strip():
             raise ValueError("operator must be nonempty")
         if not isinstance(reason, str) or not reason.strip():
             raise ValueError("reason must be nonempty")
         if resolution not in {"confirmed_executed", "confirmed_not_executed", "new_episode"}:
             raise ValueError("Unsupported execution reconciliation resolution")
+        if resolution == "new_episode":
+            if not isinstance(new_episode_id, str) or not new_episode_id.strip():
+                raise ValueError("new_episode_id is required for new-episode reconciliation")
+            selected_ids = None
+        else:
+            if not isinstance(evidence_ref, str) or not evidence_ref.strip():
+                raise ValueError("evidence_ref is required for an execution outcome reconciliation")
+            if (not isinstance(message_ids, (list, tuple)) or not message_ids
+                    or any(not isinstance(item, str) or not item.strip() for item in message_ids)):
+                raise ValueError("Explicit message_ids are required for execution outcome reconciliation")
+            selected_ids = set(message_ids)
         with self._lock:
+            unknown_ids = {
+                message_id for message_id, record in self.messages.items()
+                if record["status"] == "outcome_unknown"
+            }
+            if selected_ids is None:
+                selected_ids = unknown_ids
+            missing = selected_ids - unknown_ids
+            if missing:
+                raise MessageBusError(
+                    "Only currently unknown execution messages can be reconciled: "
+                    + ", ".join(sorted(missing))
+                )
             reconciled = []
-            for message_id, record in self.messages.items():
-                if record["status"] != "outcome_unknown":
-                    continue
+            for message_id in selected_ids:
+                record = self.messages[message_id]
                 record["status"] = "reconciled"
                 record["reconciliation"] = {
                     "operator": operator.strip(),
                     "reason": reason.strip(),
                     "resolution": resolution,
+                    "evidence_ref": evidence_ref,
+                    "new_episode_id": new_episode_id,
                     "reconciled_at": self.wall_clock(),
                 }
                 reconciled.append(message_id)
             self._prune_message_history()
-            return {"resolution": resolution, "message_ids": reconciled}
+            return {"resolution": resolution, "message_ids": sorted(reconciled)}
 
     def acknowledge_takeover(self, *, operator, reason):
         if not isinstance(operator, str) or not operator.strip():
