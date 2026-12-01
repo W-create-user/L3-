@@ -93,3 +93,18 @@ python -m experiments.verify_joint_gateway --output outputs/mab-joint-gateway
 \`verify_joint_gateway\` 在真实 SMPL mAb 环境中验证完整联合动作、重复 finish 不重复步进、缺分量超时、重复分量、离散切换命令拒绝、D 拒绝、过期状态、训练 wrapper 门控和执行后回执丢失。CI 保存原始记录和摘要。
 
 即使该探针全部通过，也只能证明分区配置、B 网关组件消息、唯一执行权和 D 审核边界可复现；它不证明 A/C 已接入本次 mAb 组件分发链。配置明确保持 \`C05_contract_confirmed=false\`、\`training_enabled=false\`、\`physical_safety_verified=false\`。它不构成 MADDPG 训练验收、mAb 全流程闭环控制、产品质量验证、能耗优化、生产验收或真实工厂安全认证。
+
+
+## 6. 实际 CI 运行记录
+
+2026-12-01 的 GitHub Actions 运行 \`46593083256\` 在提交 \`41926dc6ac9cc2c1844cb34c8cfc1d102a22a21c\` 上完成，整个 workflow 和 \`b04-mab-control\` job 均为 success。运行包为 Actions Artifact \`b03-b04-mab-control-evidence\`，下载后 SHA-256 为：
+
+\`b56598b4e9d235592da662411443579b891391eb9cc72e28568546fcb4e44282\`
+
+mAb gateway 实际 SMPL 探针的汇总结果：
+
+- 8 项检查均通过：乱序组件合成后一次步进、非二值切换拒绝且零步进、缺组件超时零步进、重复组件零步进、D 拒绝零步进、过期 episode 零步进、研究 wrapper 不放行训练、执行后丢失回执锁存接管并禁止重放。
+- 实际 step 调用 3 次：2 次完整成功转移，1 次在真实 step 后注入回执丢失。最后一项验证的是未知执行结果时的保守锁止，不是成功恢复。
+- 汇总明确记录 \`A_planner_called=false\`、\`C_scheduler_called=false\`、\`C05_contract_confirmed=false\`、\`training_ready=false\`、\`R03_runtime_enabled=false\`。
+
+机器可读摘要位于 \`evidence/mab_action_partition_20261201/summary.json\`。该运行证明 B 网关与 D 审核的接口边界可复现；不证明完整 A-C-B-D mAb 编排、三策略独立控制或 MADDPG 学习已完成。
