@@ -91,9 +91,9 @@ class MessageRouterCore:
         self.request_cache = OrderedDict()
         self.message_fingerprints = {}
         self.role_loss_events = deque(maxlen=max_dedupe_entries)
-        self.takeover_event_ids = []
+        self.takeover_event_ids = deque(maxlen=max_dedupe_entries)
         self.takeover_required = False
-        self.takeover_acknowledgements = []
+        self.takeover_acknowledgements = deque(maxlen=max_dedupe_entries)
         self.duplicate_sends = 0
         self.duplicate_acks = 0
         self._lock = threading.RLock()
@@ -136,6 +136,9 @@ class MessageRouterCore:
         if now - session["last_seen"] >= self.heartbeat_timeout_seconds:
             self._mark_role_lost(role, session, now, "heartbeat_timeout")
             return None
+        # Any authenticated operation also refreshes liveness; idle workers must
+        # call heartbeat() from their own event loop within the timeout.
+        session["last_seen"] = now
         return session
 
     def _role_is_active(self, role, now):
