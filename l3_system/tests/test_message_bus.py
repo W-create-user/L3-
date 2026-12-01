@@ -38,6 +38,7 @@ class LocalMessageBusTests(unittest.TestCase):
     def setUp(self):
         self.clock = ManualClock()
         self.core = MessageRouterCore(
+            roles=("A", "B"),
             heartbeat_timeout_seconds=2.0,
             delivery_lease_seconds=0.5,
             max_message_ttl_seconds=30.0,
