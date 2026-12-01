@@ -16,13 +16,14 @@ from l3_system.planning.replanning import ReplanningController
 class MultiAgentSystem:
     def __init__(self, *, executor, monitor, scheduler=None, decision=None,
                  event_path=None, max_action_regenerations=0, bid_provider=None,
-                 worker_registry=None):
+                 worker_registry=None, message_transport=None):
         if type(max_action_regenerations) is not int or max_action_regenerations < 0:
             raise ValueError('max_action_regenerations must be a nonnegative integer')
         if getattr(monitor, 'demo_mode', True):
             raise ValueError('A live-space monitor is required')
         self.bid_provider = bid_provider
         self.worker_registry = worker_registry
+        self.message_transport = message_transport
         self.executor = executor
         self.monitor = monitor
         self.scheduler = scheduler if scheduler is not None else SchedulingAgent()
@@ -32,7 +33,7 @@ class MultiAgentSystem:
         self.state = 'autonomous'
         self.transitions = []
         self.history = []
-        self.transport_router = None
+        self.transport_router = getattr(message_transport, "core", None)
 
     def _transition(self, state, reason, **context):
         record = {'timestamp': datetime.now(timezone.utc).isoformat(),
@@ -117,6 +118,7 @@ class MultiAgentSystem:
                     **({"stop_requested": stop_requested} if stop_requested is not None else {}),
                     **({"bid_provider": self.bid_provider} if self.bid_provider else {}),
                     **({"worker_registry": self.worker_registry} if self.worker_registry is not None else {}),
+                    **({"message_transport": self.message_transport} if self.message_transport is not None else {}),
                     **({"llm_parser": llm_parser, "llm_read_only": llm_read_only} if llm_parser is not None else {}))
                 attempts.append(result)
                 self.history.append(result)
