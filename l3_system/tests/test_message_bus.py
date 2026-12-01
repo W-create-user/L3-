@@ -113,6 +113,35 @@ class LocalMessageBusTests(unittest.TestCase):
         self.assertEqual(self.b.receive()["status"], "empty")
         self.assertEqual(self.core.snapshot()["expired_messages"], 1)
 
+    def test_non_execution_delivery_lease_redelivers_with_new_attempt(self):
+        self.assertEqual(send_task(self.a, message_id="lease-notice")["status"], "accepted")
+        first = self.b.receive()["message"]
+        self.clock.advance(0.6)
+        second = self.b.receive()["message"]
+        self.assertEqual(second["message_id"], first["message_id"])
+        self.assertNotEqual(second["delivery_id"], first["delivery_id"])
+        self.assertEqual(second["delivery_attempt"], 2)
+        self.assertEqual(
+            self.b.ack(second["message_id"], second["delivery_id"])["status"], "acked"
+        )
+
+    def test_execution_intent_lease_expiry_is_quarantined_not_redelivered(self):
+        self.assertEqual(
+            send_task(self.a, message_id="lease-action", execution_intent=True)["status"],
+            "accepted",
+        )
+        first = self.b.receive()["message"]
+        self.clock.advance(0.6)
+        self.assertEqual(self.b.receive()["status"], "empty")
+        self.assertEqual(self.core.messages[first["message_id"]]["status"], "outcome_unknown")
+        self.assertTrue(self.core.takeover_required)
+        events = self.core.drain_role_loss_events()
+        self.assertTrue(any(
+            event["event"] == "execution_outcome_unknown"
+            and event["message_id"] == first["message_id"]
+            for event in events
+        ))
+
     def test_execution_intent_becomes_unknown_on_role_loss_and_requires_human_ack(self):
         self.assertEqual(send_task(self.a, execution_intent=True)["status"], "accepted")
         delivered = self.b.receive()["message"]
