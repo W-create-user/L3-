@@ -11,9 +11,10 @@ from uuid import uuid4
 
 import numpy as np
 
-from l3_system.agents.monitoring_agent import MonitoringAgent
 from l3_system.execution.environment_adapter import EnvironmentAdapter, to_plain
 from l3_system.execution.execution_agent import ExecutionAgent
+from l3_system.execution.mab_adapter import MAbAdapter
+from l3_system.integration import build_monitor
 from l3_system.runtime import MultiAgentSystem
 from deliverables.C10.learning_adapter import TrainingFixtureAdapter, frozen_policy
 from l3_system.scheduling.transport import TransportError, ZmqEndpoint
@@ -21,7 +22,7 @@ from l3_system.agents.scheduling_agent import SchedulingAgent
 from l3_system.scheduling.leased_scheduler import LeasedScheduler
 
 METHODS = {
-    "B": {"reset", "get_observation", "prepare_action", "execute_action",
+    "B": {"reset", "get_observation", "get_safety_observation", "prepare_action", "execute_action",
           "reject_action_request", "cancel_action_request"},
     "D": {"check_request", "check_observation", "get_logs"},
     "C": {"register_tasks", "ready_tasks", "schedule", "assignment_for_execution",
@@ -118,12 +119,17 @@ def _serve(role, ready, options):
         if role == "B":
             if options["backend"] == "atropine":
                 environment = EnvironmentAdapter(max_steps=options["max_steps"])
+            elif options["backend"] == "mab":
+                environment = MAbAdapter(max_steps=options["max_steps"])
             else:
                 environment = TrainingFixtureAdapter()
             adapter = stack.enter_context(environment)
             instance = ExecutionAgent(adapter, log_path=options["b_log"])
         elif role == "D":
-            instance = MonitoringAgent(_view(options["action"]), _view(options["observation"]))
+            instance = build_monitor(SimpleNamespace(
+                action_space=_view(options["action"]), observation_space=_view(options["observation"]),
+                metadata=options.get("metadata", {}),
+            ))
         else:
             instance = SchedulingService(options["lease_seconds"])
         channel = stack.enter_context(ZmqEndpoint(server=True, timeout_ms=60_000,
@@ -156,6 +162,9 @@ def _serve(role, ready, options):
                 elif operation == "spaces" and role == "B":
                     value = {"action": _space(adapter.action_space),
                              "observation": _space(adapter.observation_space)}
+                elif operation == "reference_action" and role == "B" and options["backend"] == "mab":
+                    adapter.require_ready()
+                    value = adapter.validate_action(adapter._env.steady_actions).tolist()
                 elif operation == "lookup_execution_receipt" and role == "B":
                     request_id, = request["args"]
                     cached = receipts.get(f"execute:{request_id}")
@@ -422,11 +431,22 @@ def run(out, *, seed, timeout_ms, backend, lost_reply=False, owner_exit=False):
                 reply_fault=reply_fault, reply_delay_seconds=1.5 * timeout_ms / 1000))
             spaces = execution.remote.call("spaces")
             execution.adapter = AdapterProxy(execution.remote, spaces)
-            monitor = RoleProxy(start("D", **spaces))
+            execution.reset(seed=seed)
+            metadata = execution.adapter.metadata
+            if backend == "mab":
+                reference = execution.remote.call("reference_action")
+
+                def generator(_observation, _space, _attempt=0):
+                    return reference
+
+            monitor = RoleProxy(start("D", **spaces, metadata=metadata))
+            monitor.process_rules = SimpleNamespace(enabled=backend == "mab")
             scheduler = SchedulingProxy(start("C", lease_seconds=10), execution)
             system = MultiAgentSystem(executor=execution, monitor=monitor,
                                       scheduler=scheduler, event_path=out / "A_events.jsonl")
-            execution.reset(seed=seed)
+            runs["environment_id"] = metadata.get("environment_id")
+            runs["role_process_ids"] = {"A": mp.current_process().pid, "B": execution.remote.process.pid,
+                                          "C": scheduler.remote.process.pid, "D": monitor.remote.process.pid}
             if owner_exit:
                 runs["owner_exit"] = verify_owner_exit(system, execution, scheduler, goal, generator, b_log)
                 d_path.write_text(json.dumps(monitor.get_logs(), ensure_ascii=False, indent=2), encoding="utf-8")
@@ -479,7 +499,11 @@ def run(out, *, seed, timeout_ms, backend, lost_reply=False, owner_exit=False):
             assert runs["rejected"]["failure_reason"] == "safety_rejected"
             assert runs["rejected"]["step_calls"] == baseline + 2
             assert runs["rejected"]["all_C_locks_released"]
-            d_path.write_text(json.dumps(monitor.get_logs(), ensure_ascii=False, indent=2), encoding="utf-8")
+            reviews = monitor.get_logs()
+            if backend == "mab":
+                assert len(set(runs["role_process_ids"].values())) == 4
+                assert any(row.get("rule_version") == "mab-live-buffer-envelope-20261128" for row in reviews)
+            d_path.write_text(json.dumps(reviews, ensure_ascii=False, indent=2), encoding="utf-8")
         finally:
             (out / "wire.jsonl").write_text("".join(json.dumps(event, ensure_ascii=False, allow_nan=False) + "\n"
                                                    for event in trace), encoding="utf-8")
@@ -491,7 +515,7 @@ if __name__ == "__main__":
     parser.add_argument("--out", type=Path, required=True)
     parser.add_argument("--seed", type=int, default=1101)
     parser.add_argument("--timeout-ms", type=int, default=750)
-    parser.add_argument("--backend", choices=("atropine", "learning-fixture"), default="atropine")
+    parser.add_argument("--backend", choices=("atropine", "mab", "learning-fixture"), default="atropine")
     faults = parser.add_mutually_exclusive_group()
     faults.add_argument("--lost-reply", action="store_true")
     faults.add_argument("--owner-exit", action="store_true")

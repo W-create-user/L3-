@@ -7,6 +7,7 @@ executed actions; the test harness alone injects bias and scores true states.
 import argparse
 import contextlib
 import copy
+from datetime import datetime, timezone
 import hashlib
 import json
 from pathlib import Path
@@ -19,6 +20,7 @@ import numpy as np
 from l3_system.execution import MAbAdapter, ExecutionAgent
 from l3_system.execution.controllers import BufferLevelPID
 from l3_system.execution.controllers.acknowledged_buffer import AcknowledgedBufferPolicy
+from l3_system.execution.controllers.receipt_boundary import ReceiptBoundary
 from l3_system.agents.monitoring_agent import MonitoringAgent
 from l3_system.agents.process_rules import ProcessRuleEngine
 from l3_system.runtime import MultiAgentSystem
@@ -40,7 +42,11 @@ class MeasuredPolicy:
     def reset(self):self.base.reset()
     def predict(self,observation,space):
         # Only the harness knows this predefined development scenario.
-        delivered=np.asarray(observation,dtype=float).copy()
+        if isinstance(self.base, ReceiptBoundary):
+            delivered = np.zeros(1970)
+            delivered[17] = observation[17]
+        else:
+            delivered = np.asarray(observation, dtype=float).copy()
         bias=.10 if self.spec['condition']=='sensor_fault' and self.adapter.step_count<3 else 0.
         delivered[17]+=bias/self.adapter._xscale[17]
         self.events.append({'step_before':self.adapter.step_count,'injected_bias_dm':bias,
@@ -52,14 +58,20 @@ class MeasuredPolicy:
 class RecordedAdapter:
     def __init__(self,base,folder):
         self.base=base;self.folder=folder;self.policy=None;self.traces=[]
+        self.boundary = None
     def __getattr__(self,key):return getattr(self.base,key)
     def step(self,action):
-        result=self.base.step(action)
+        result = self.boundary.step(action) if self.boundary is not None else self.base.step(action)
         self.traces.append(result)
         # Persist before acknowledgement; errors after physical execution survive.
         with (self.folder/'steps.jsonl').open('a') as stream:
             stream.write(json.dumps(result,allow_nan=False)+'\n')
-        if hasattr(self.policy,'acknowledge'):
+        if self.boundary is not None:
+            receipt = self.boundary.make_receipt(result)
+            with (self.folder / 'controller_receipts.jsonl').open('a', encoding='utf-8') as stream:
+                stream.write(json.dumps(receipt, allow_nan=False) + '\n')
+            self.boundary.acknowledge(receipt)
+        elif hasattr(self.policy,'acknowledge'):
             self.policy.acknowledge(result)
         return result
 
@@ -70,6 +82,7 @@ def run_one(spec,plan,output):
          'step_calls':0,'successful_step_calls':0,'simulated_makespan_min':None,
          'wall_seconds':None,'startup_calibration':'trusted simulation reset before controller-only corruption'}
     started=time.monotonic();adapter=None;policy=None;base=None;monitor=None;ex=None
+    receipt_timeout = plan.get('receipt_timeout_seconds')
     try:
         with (folder/'stdout.log').open('w') as log,contextlib.redirect_stdout(log),MAbAdapter(max_steps=10) as base:
             initial=base._env.steady_observations.copy()
@@ -79,6 +92,7 @@ def run_one(spec,plan,output):
             adapter=RecordedAdapter(base,folder)
             ex=ExecutionAgent(adapter,log_path=folder/'B_events.jsonl')
             registry,goal,rules=d24.definitions(adapter,spec)
+            row['effective_gate_sha256'] = hashlib.sha256(json.dumps(rules, sort_keys=True).encode()).hexdigest()
             context={'environment':'mAb','episode_id':base.metadata['episode_id'],
                      'variables':{'h_model':{'unit':'dm / xscale[17]','coordinate':'physical_divided_by_xscale'}}}
             monitor=MonitoringAgent(adapter.action_space,adapter.observation_space,
@@ -88,9 +102,23 @@ def run_one(spec,plan,output):
                 policy=AcknowledgedBufferPolicy(adapter,config,
                     startup_level_dm=float(base.get_observation()[17]*base._xscale[17]),
                     startup_trusted=True,episode_id=base.metadata['episode_id'],state_version=base.state_version,
-                    allow_research=True,max_innovation_dm=.3)
+                    allow_research=True,max_innovation_dm=plan.get('innovation_limit_dm', .3))
             else:policy=BufferLevelPID(adapter,config)
-            adapter.policy=policy;events=[];view=MeasuredPolicy(policy,adapter,spec,events)
+            proposal = policy
+            if receipt_timeout is not None and isinstance(policy, AcknowledgedBufferPolicy):
+                certificate = dict(episode_id=base.metadata['episode_id'], state_version=base.state_version,
+                    timestamp=datetime.now(timezone.utc).isoformat(), level_dm=policy.anchor[0],
+                    calibration_source='validated_simulator_reset_before_fault_injection')
+                boundary = ReceiptBoundary(base, policy, certificate, receipt_timeout_seconds=receipt_timeout)
+                adapter.boundary = boundary
+                proposal = boundary
+                write(folder/'startup_certificate.json', certificate)
+                hard_review = monitor.check_request
+                def review(request, observation=None):
+                    boundary.bind_request(request)
+                    return hard_review(request, observation)
+                monitor.check_request = review
+            adapter.policy=policy;events=[];view=MeasuredPolicy(proposal,adapter,spec,events)
             if spec['arm']=='observer_four':
                 system=MultiAgentSystem(executor=ex,monitor=monitor,event_path=folder/'A_C_events.jsonl')
                 remaining=90-(time.monotonic()-started)
@@ -101,17 +129,17 @@ def run_one(spec,plan,output):
                            failure_reason=result['summary']['reason'],C_resources_clear=not bool(system.scheduler.active_agent_tasks))
             else:
                 view.reset();coordinates=GoalCoordinates(adapter,registry);samples=[]
-                def sample():
+                def sample(observation):
                     return {'goal_id':goal['goal_id'],'environment_id':'MAbEnvGym','registry_version':registry['registry_version'],
                         'episode_id':base.metadata['episode_id'],'step':base.step_count,
-                        'observation':coordinates.observation(ex.get_observation()),
-                        'safety_ok':monitor.check_observation(ex.get_observation())['approved']}
-                samples.append(sample())
+                        'observation':coordinates.observation(observation),
+                        'safety_ok':monitor.check_observation(observation)['approved']}
+                samples.append(sample(ex.get_observation()))
                 while True:
                     evaluation=evaluate_goal(samples[-1],samples[:-1],goal,registry)
-                    if evaluation['status']!='pending':break
                     if time.monotonic()-started>=90:
                         evaluation.update(status='failed',reason='wall_deadline');break
+                    if evaluation['status']!='pending':break
                     action=view.predict(ex.get_observation(),adapter.action_space)
                     result=ex.execute_assignment({'task_id':f"{spec['run_id']}-{base.step_count}",
                         'task_type':'control_cycle'},monitor.check_request,action=action)
@@ -119,7 +147,7 @@ def run_one(spec,plan,output):
                     view.commit(executed)
                     if not executed:
                         evaluation.update(status='failed',reason=result.get('failure_reason'));break
-                    samples.append(sample())
+                    samples.append(sample(result['raw_preclip_observation']))
                 write(folder/'goal_result.json',{'evaluation':evaluation,'samples':samples})
                 row.update(success=evaluation['status']=='succeeded',status=evaluation['status'],failure_reason=evaluation['reason'])
             write(folder/'measurement_events.json',events)
@@ -136,9 +164,15 @@ def run_one(spec,plan,output):
             row['successful_step_calls']=sum(r.get('success') is True for r in adapter.traces)
             row['model_clipping_indices']=sorted({i for r in adapter.traces for i in r.get('info',{}).get('clipped_indices',[])})
             row['buffer_clip_calls']=sum(17 in r.get('info',{}).get('clipped_indices',[]) for r in adapter.traces)
+            if adapter.boundary is not None:
+                row['guarded_receipts'] = sum(item['event'] == 'receipt_accepted' for item in adapter.boundary.audit)
+                row['receipt_boundary_latched'] = adapter.boundary.failed
+                write(folder/'receipt_boundary.json', adapter.boundary.audit)
         if hasattr(policy,'events'):write(folder/'observer_trace.json',policy.events)
         if monitor is not None:monitor.export_logs(folder/'D_reviews.jsonl')
         row['wall_seconds']=time.monotonic()-started
+        if row['success'] and row['wall_seconds'] > 90:
+            row.update(success=False,status='failed',failure_reason='whole_run_wall_deadline',simulated_makespan_min=None)
         write(folder/'run_summary.json',row)
     return row
 
