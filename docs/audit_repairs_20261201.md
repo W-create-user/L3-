@@ -24,11 +24,17 @@ python -m experiments.verify_operator_interruption --output outputs/repair-hando
 
 ## 能耗取证输入
 
-D24 原始记录审查器新增可选 `--power-records`。数据文件遵守 `D24IntervalPower/1.0`，`plan_sha256` 绑定配对冻结计划，`power_unit` 为 `kW`。 `source` 记录 `kind`（经校验的实测表计或已验证仿真物理模型）、`reference`、同组计量边界 `scope` 及源文件 `sha256`。每条 `intervals` 记录含 `run_id`、从 1 开始的原生 `step` 和区间平均 `mean_kw`。审核要求覆盖每个已记录步进，没有缺值、重复记录或越界记录。
+D24 配对审查以同一工况、随机种子和初始偏移量核对计划。初始化失败保留在计划分母中，已开始但没有取得原生返回的调用另计。没有完整运行证据的组仍会显示，成功周期只使用共同达标的配对。
 
-总能耗采用区间平均功率乘采样分钟除以 60 并求和，得到 kWh。比较按同一工况、共同达标的配对计算，报告覆盖数。供数文件和源证据分别记录 SHA-256。缺少功率证据的历史数据保留空值，报告不使用奖励、流量、温度或计算机墙钟时长评价能耗。
+功率输入采用 `D24IntervalPower/1.1`。供数方须将 `plan_sha256`、`run_report_sha256` 和 `trace_sha256_by_run` 与本次运行对应。先按下面第一条命令生成审查结果，取得计划、运行报告和逐回合原始 `steps.json` 的 SHA-256。即使使用同一计划，另一次运行也有单独的执行标识和报告清单。历史 1.0 功率文件如需迁移，供数方需要根据可追溯的原始记录重新核对对应关系。
+
+`source` 记录 `kind`（经校验的实测表计或已验证的物理仿真模型）、`reference`、同组计量边界 `scope` 及来源文件 `sha256`。功率单位为 `kW`。每个区间包含 `run_id`、从 1 开始的原生 `step` 和区间平均功率 `mean_kw`。证据须覆盖逐步完整采样的区间。任一调用结果未核实，或无法确认对应完整采样区间时，整份功率输入拒绝积分。
+
+将区间平均功率乘采样分钟数除以 60，再按回合求和，得到 kWh。相对降低量使用同工况共同达标配对的均值计算。功率计算接口校验文件对应关系，计量校准及范围仍需来源方提交证据。没有有效功率输入时，`energy_metric` 保持空值。
 
 ```bash
+python -m l3_system.monitoring.mab_comparison_audit \
+  --root outputs/d24 --source-root . --output outputs/d24-trace-audit.json
 python -m l3_system.monitoring.mab_comparison_audit \
   --root outputs/d24 --source-root . --power-records path/to/verified-power.json \
   --output outputs/d24-energy-audit.json
