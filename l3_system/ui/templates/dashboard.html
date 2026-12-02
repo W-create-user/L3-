@@ -24,7 +24,9 @@ pre { white-space: pre-wrap; overflow-wrap: anywhere; }
 {% if latest %}<p>最近任务 <code>{{ latest.task_id }}</code> · {{ latest.run_status }}{% if latest.failure_reason %} · {{ latest.failure_reason }}{% endif %}</p>{% endif %}
 {% if goal %}<p>目标 {{ goal.variable }} [{{ goal.target_range.lower }}, {{ goal.target_range.upper }}] {{ goal.unit }}</p>{% endif %}
 {% if numeric_result %}<p>数值目标 {{ numeric_result.status }} · {{ numeric_result.reason or '判据达成' }}</p>{% endif %}
-{% if state == "autonomous" and llm_enabled %}
+{% if planning_pending %}<p role="status">正在等待模型返回任务预览。可以继续查看状态或请求暂停。</p>{% endif %}
+{% if planning_feedback %}<p role="status">{{ planning_feedback }}</p>{% endif %}
+{% if state == "autonomous" and llm_enabled and not planning_pending %}
 <h2>下达控制任务</h2>
 <form method="post" action="{{ url_for('operate', operation='plan') }}">
   <input type="hidden" name="token" value="{{ token }}">
@@ -38,7 +40,6 @@ pre { white-space: pre-wrap; overflow-wrap: anywhere; }
   <label>任务描述 <input name="task_description" maxlength="4000" required placeholder="例如：只检查当前仿真状态"></label>
   <button>生成任务预览</button>
 </form>
-{% if planning_feedback %}<p role="status">{{ planning_feedback }}</p>{% endif %}
 {% if proposal %}
 <p>模型 {{ proposal.receipt.provider_model or proposal.receipt.model }} · 任务 {{ proposal.task.description }}</p>
 <p>执行内容：{{ "只读检查，推进 0 步" if proposal.task.task_type == "inspect_state" else "经 D 审核后执行仿真控制" }}{% if goal and proposal.task.task_type == 'control_cycle' %} · 按上方液位范围与当前控制器运行，最多 {{ goal.max_steps }} 步{% endif %}</p>

@@ -111,7 +111,7 @@ class OperatorSession:
             self.last_goal_result = None
         self.updated_at = datetime.now(timezone.utc).isoformat()
 
-    def plan(self, description, *, scope="inspect_state"):
+    def begin_plan(self, scope):
         if self.llm_parser is None or self.system.state != "autonomous":
             raise RuntimeError("LLM planning is unavailable in this session state")
         self.proposal = None
@@ -119,22 +119,44 @@ class OperatorSession:
             raise ValueError("请选择有效的任务权限")
         control_configured = self.environment != "MAbEnvGym" or self.goal is not None
         allow_control = scope == "supervised_control" and control_configured
+        return {
+            "binding": self.confirmation_key(), "scope": scope,
+            "context": {"environment_id": self.environment, "numeric_goal_configured": self.goal is not None},
+            "allowed": ("inspect_state", "control_cycle") if allow_control else ("inspect_state",),
+        }
+
+    def resolve_plan(self, description, planning):
+        # Provider I/O does not access simulator state.
         try:
             task, receipt = self.system.decision.create_task_from_natural_language(
-                description, self.llm_parser,
-                context={"environment_id": self.environment, "numeric_goal_configured": self.goal is not None},
-                allowed_task_types=("inspect_state", "control_cycle") if allow_control else ("inspect_state",),
+                description, self.llm_parser, context=planning["context"], allowed_task_types=planning["allowed"],
             )
-            if task.task_type == "control_cycle" and self.goal is not None and self.adapter.step_count != 0:
-                raise LLMRequestError("请先启用新仿真回合，再运行数值目标。")
         except (LLMRequestError, ValueError) as exc:
-            reason = "llm_plan_clarification" if isinstance(exc, LLMClarificationRequired) else "llm_plan_rejected"
+            return None, getattr(self.llm_parser, "last_receipt", None), exc
+        return task, receipt, None
+
+    def finish_plan(self, planning, task, receipt, error):
+        scope = planning["scope"]
+        if self.system.state != "autonomous" or planning["binding"] != self.confirmation_key():
+            acknowledged = self.acknowledged == self.confirmation_key()
             self.system._transition(
-                self.system.state, reason, operator_scope=scope,
-                state_version=self.adapter.state_version, error_type=type(exc).__name__,
-                reasoning_receipt=getattr(self.llm_parser, "last_receipt", None),
+                self.system.state, "llm_plan_stale", operator_scope=scope,
+                state_version=self.adapter.state_version, requested_state_version=planning["binding"][1],
+                reasoning_receipt=receipt,
             )
-            raise
+            if acknowledged:
+                self.acknowledged = self.confirmation_key()
+            return "仿真会话在等待模型期间发生变化，请重新预览。"
+        if error is None and task.task_type == "control_cycle" and self.goal is not None and self.adapter.step_count != 0:
+            error = LLMRequestError("请先启用新仿真回合，再运行数值目标。")
+        if error is not None:
+            clarification = isinstance(error, LLMClarificationRequired)
+            self.system._transition(
+                self.system.state, "llm_plan_clarification" if clarification else "llm_plan_rejected",
+                operator_scope=scope, state_version=self.adapter.state_version,
+                error_type=type(error).__name__, reasoning_receipt=receipt,
+            )
+            return error.question if clarification else str(error)
         self.system._transition(self.system.state, "llm_plan_previewed",
                                 task_id=task.task_id, task_type=task.task_type, operator_scope=scope,
                                 state_version=self.adapter.state_version,
