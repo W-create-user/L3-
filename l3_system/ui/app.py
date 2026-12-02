@@ -13,7 +13,6 @@ from flask import Flask, abort, jsonify, redirect, render_template, request, url
 
 from l3_system.main import _plain
 from l3_system.planning.goal_runtime import open_environment
-from l3_system.planning.llm_goal_parser import LLMClarificationRequired, LLMRequestError
 from .operator_session import OperatorSession
 
 
@@ -32,6 +31,7 @@ def create_app(system, *, environment, goal=None, registry=None, separate_confir
     token = token_urlsafe(32)
     job = {'running': False, 'pause': None, 'error': None, 'thread': None, 'plan_id': None}
     planning_feedback = None
+    planning_pending = False
     app.extensions['l3_background'] = job
 
     def stop_requested():
@@ -136,7 +136,7 @@ def create_app(system, *, environment, goal=None, registry=None, separate_confir
                 worker_error=job['error'], llm_enabled=llm_parser is not None,
                 llm_control_configured=environment != 'MAbEnvGym' or session.goal is not None,
                 proposal=session.proposal if session.proposal and session.proposal['binding'] == session.confirmation_key() else None,
-                planning_feedback=planning_feedback,
+                planning_feedback=planning_feedback, planning_pending=planning_pending,
             )
 
     def read_jsonl_tail(path, limit=12):
@@ -174,6 +174,7 @@ def create_app(system, *, environment, goal=None, registry=None, separate_confir
             last_task_id = job.get("previous_task_id") if active else latest.get("summary", {}).get("task_id")
             return jsonify({
                 "running": active,
+                "planning_pending": planning_pending,
                 "pause_pending": active and job["pause"] is not None,
                 "system_state": system.state,
                 "step_count": None if active else system.executor.adapter.step_count,
@@ -188,17 +189,50 @@ def create_app(system, *, environment, goal=None, registry=None, separate_confir
                 "updated_at": datetime.now(timezone.utc).isoformat(),
             })
 
+    def consume_revision():
+        nonlocal revision
+        if request.form.get("revision") != str(revision):
+            abort(409, "This form has already been used or is out of date.")
+        revision += 1
+
+    def plan_task():
+        nonlocal planning_feedback, planning_pending
+        with lock:
+            if job['running'] or planning_pending:
+                abort(409, "A simulation or task preview is already in progress.")
+            consume_revision()
+            planning_feedback = None
+            try:
+                planning = session.begin_plan(request.form.get('task_scope', 'inspect_state'))
+            except ValueError as exc:
+                planning_feedback = str(exc)
+                return redirect(url_for("dashboard"), code=303)
+            except RuntimeError as exc:
+                abort(409, str(exc))
+            planning_pending = True
+
+        result = None
+        try:
+            result = session.resolve_plan(request.form.get('task_description', ''), planning)
+        except RuntimeError as exc:
+            abort(409, str(exc))
+        finally:
+            with lock:
+                planning_pending = False
+                if result is not None:
+                    planning_feedback = session.finish_plan(planning, *result)
+        return redirect(url_for("dashboard"), code=303)
+
     @app.post("/<operation>")
     def operate(operation):
-        nonlocal revision, planning_feedback
         if operation not in {"cycle", "pause", "confirm", "revise", "resume", "plan"}:
             abort(404)
         if not compare_digest(request.form.get("token", "").encode(), token.encode()):
             abort(403)
+        if operation == "plan":
+            return plan_task()
         with lock:
-            if request.form.get("revision") != str(revision):
-                abort(409, "This form has already been used or is out of date.")
-            revision += 1
+            consume_revision()
             operator, reason = request.form.get("operator"), request.form.get("reason")
             plan_id = request.form.get("plan_id")
             try:
@@ -226,15 +260,6 @@ def create_app(system, *, environment, goal=None, registry=None, separate_confir
                             command['journal_error'] = type(exc).__name__
                             job['error'] = type(exc).__name__
                             abort(503, 'Pause requested. Audit storage failed.')
-                elif operation == 'plan':
-                    planning_feedback = None
-                    try:
-                        session.plan(request.form.get('task_description', ''),
-                                     scope=request.form.get('task_scope', 'inspect_state'))
-                    except LLMClarificationRequired as exc:
-                        planning_feedback = exc.question
-                    except (LLMRequestError, ValueError) as exc:
-                        planning_feedback = str(exc)
                 elif operation == 'cycle' and background:
                     if system.state != 'autonomous':
                         raise RuntimeError('Human confirmation is required before another cycle')

@@ -3,6 +3,7 @@ from http.client import IncompleteRead
 import json
 import re
 from tempfile import TemporaryDirectory
+from threading import Event, Thread
 import unittest
 
 from l3_system.agents.monitoring_agent import MonitoringAgent
@@ -111,6 +112,65 @@ class LLMConsoleTests(unittest.TestCase):
         status = client.get('/status').get_json()
         self.assertIsNone(status['active_task_id'])
         self.assertNotEqual(status['last_completed_task_id'], previous)
+
+    def test_pending_model_allows_takeover_and_discards_outdated_preview(self):
+        waiting, release = Event(), Event()
+        response = json.dumps(
+            {"id": "slow-provider", "choices": [{"message": {"content": '{"intent":"control_cycle"}'}}]}
+        ).encode()
+
+        def wait_for_provider(*_args, **_kwargs):
+            waiting.set()
+            if not release.wait(10):
+                raise TimeoutError("test provider was not released")
+            return FakeResponse(response)
+
+        parser = LLMGoalParser(base_url="http://127.0.0.1:1/v1", model="fixture", api_key="fixture",
+                               opener=wait_for_provider)
+        adapter = FakeAdapter()
+        executor = ExecutionAgent(adapter)
+        executor.reset(seed=1101)
+        system = MultiAgentSystem(executor=executor, monitor=MonitoringAgent(adapter.action_space))
+        app = create_app(system, environment="AtropineEnvGym", llm_parser=parser, separate_confirmation=True)
+        operator = app.test_client()
+
+        def fields():
+            return dict(re.findall(r'name="(token|revision|plan_id)" value="([^"]+)"',
+                                   operator.get('/').text))
+
+        description = {'task_description': '执行一次仿真控制任务', 'task_scope': 'supervised_control'}
+        first_form = fields()
+        responses = []
+        thread = Thread(target=lambda: responses.append(app.test_client().post('/plan', data={
+            **first_form, **description,
+        })))
+        thread.start()
+        try:
+            self.assertTrue(waiting.wait(3))
+            self.assertTrue(operator.get('/status').get_json()['planning_pending'])
+            self.assertFalse(release.is_set())
+            self.assertEqual(operator.post('/plan', data={**fields(), **description}).status_code, 409)
+            self.assertEqual(operator.post('/pause', data={
+                **fields(), 'operator': 'operator', 'reason': 'pause during model request',
+            }).status_code, 303)
+            self.assertEqual(operator.post('/confirm', data={
+                **fields(), 'operator': 'operator', 'reason': 'acknowledge takeover',
+            }).status_code, 303)
+            self.assertTrue(operator.get('/status').get_json()['planning_pending'])
+        finally:
+            release.set()
+            thread.join(5)
+        self.assertFalse(thread.is_alive())
+        self.assertEqual([response.status_code for response in responses], [303])
+        self.assertFalse(operator.get('/status').get_json()['planning_pending'])
+        self.assertNotIn('plan_id', fields())
+        self.assertEqual(system.transitions[-1]['reason'], 'llm_plan_stale')
+        self.assertEqual(system.transitions[-1]['reasoning_receipt']['provider_response_id'], 'slow-provider')
+        self.assertEqual(operator.post('/resume', data={
+            **fields(), 'operator': 'operator', 'reason': 'resume after review',
+        }).status_code, 303)
+        self.assertEqual(operator.post('/cycle', data=fields()).status_code, 409)
+        self.assertEqual(adapter.step_calls, 0)
 
 
 if __name__ == '__main__':

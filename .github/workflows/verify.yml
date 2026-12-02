@@ -105,6 +105,24 @@ jobs:
           python -m experiments.verify_message_bus_gateway --output outputs/message-bus-gateway
           python -m experiments.verify_mab_cnp_orchestration --output outputs/mab-cnp-orchestration
           python -m experiments.verify_mab_cnp_failover --output outputs/mab-cnp-failover
+      - name: Verify native mAb role recovery and the public A08 rehearsal
+        env:
+          OPENBLAS_NUM_THREADS: '1'
+          OMP_NUM_THREADS: '1'
+          MKL_NUM_THREADS: '1'
+        run: |
+          set -euo pipefail
+          rehearsal_dir=$(mktemp -d)
+          mkdir -p outputs/research-verification
+          python -m deliverables.C10.live --backend mab --timeout-ms 2000 --out "$rehearsal_dir/mab-normal"
+          python -m deliverables.C10.live --backend mab --numeric-goal --timeout-ms 2000 --out "$rehearsal_dir/mab-goal"
+          python -m deliverables.C10.live --backend mab --timeout-ms 1200 --lost-reply --out "$rehearsal_dir/mab-delayed"
+          python -m deliverables.C10.live --backend mab --timeout-ms 1200 --owner-exit --out "$rehearsal_dir/mab-owner-exit"
+          python -m experiments.verify_b_freeze_receipts --output "$rehearsal_dir/receipt-faults"
+          python -m experiments.verify_a08_public --pilot --output "$rehearsal_dir/a08-public"
+          for case in mab-normal mab-goal mab-delayed mab-owner-exit receipt-faults a08-public; do
+            cp "$rehearsal_dir/$case/summary.json" "outputs/research-verification/$case.json"
+          done
       - uses: actions/upload-artifact@v4
         if: always()
         with:

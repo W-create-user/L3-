@@ -11,9 +11,11 @@ from uuid import uuid4
 
 import numpy as np
 
-from l3_system.agents.monitoring_agent import MonitoringAgent
 from l3_system.execution.environment_adapter import EnvironmentAdapter, to_plain
 from l3_system.execution.execution_agent import ExecutionAgent
+from l3_system.execution.mab_adapter import MAbAdapter
+from l3_system.integration import build_goal_policy, build_monitor
+from l3_system.planning.goal_runtime import run_numeric_goal
 from l3_system.runtime import MultiAgentSystem
 from deliverables.C10.learning_adapter import TrainingFixtureAdapter, frozen_policy
 from l3_system.scheduling.transport import TransportError, ZmqEndpoint
@@ -21,7 +23,7 @@ from l3_system.agents.scheduling_agent import SchedulingAgent
 from l3_system.scheduling.leased_scheduler import LeasedScheduler
 
 METHODS = {
-    "B": {"reset", "get_observation", "prepare_action", "execute_action",
+    "B": {"reset", "get_observation", "get_safety_observation", "prepare_action", "execute_action",
           "reject_action_request", "cancel_action_request"},
     "D": {"check_request", "check_observation", "get_logs"},
     "C": {"register_tasks", "ready_tasks", "schedule", "assignment_for_execution",
@@ -118,12 +120,17 @@ def _serve(role, ready, options):
         if role == "B":
             if options["backend"] == "atropine":
                 environment = EnvironmentAdapter(max_steps=options["max_steps"])
+            elif options["backend"] == "mab":
+                environment = MAbAdapter(max_steps=options["max_steps"])
             else:
                 environment = TrainingFixtureAdapter()
             adapter = stack.enter_context(environment)
             instance = ExecutionAgent(adapter, log_path=options["b_log"])
         elif role == "D":
-            instance = MonitoringAgent(_view(options["action"]), _view(options["observation"]))
+            instance = build_monitor(SimpleNamespace(
+                action_space=_view(options["action"]), observation_space=_view(options["observation"]),
+                metadata=options.get("metadata", {}),
+            ))
         else:
             instance = SchedulingService(options["lease_seconds"])
         channel = stack.enter_context(ZmqEndpoint(server=True, timeout_ms=60_000,
@@ -156,6 +163,21 @@ def _serve(role, ready, options):
                 elif operation == "spaces" and role == "B":
                     value = {"action": _space(adapter.action_space),
                              "observation": _space(adapter.observation_space)}
+                elif operation == "reference_action" and role == "B" and options["backend"] == "mab":
+                    adapter.require_ready()
+                    value = adapter.validate_action(adapter._env.steady_actions).tolist()
+                elif operation == "observation_scale" and role == "B" and options["backend"] == "mab":
+                    value = adapter._xscale.tolist()
+                elif operation == "reset" and role == "B" and options.get("goal_spec"):
+                    initial = adapter._env.steady_observations.copy()
+                    initial[17] += 0.30 / adapter._xscale[17]
+                    value = instance.reset(*request["args"], **request["kwargs"], initial_state=initial)
+                elif operation == "buffer_action" and role == "B" and options.get("goal_spec"):
+                    version, = request["args"]
+                    if version != adapter.state_version:
+                        raise ValueError("Numeric policy request has a stale state version")
+                    policy = build_goal_policy(adapter, options["goal_spec"], options["goal_registry"], "buffer-p")
+                    value = policy.predict(adapter.get_observation(), adapter.action_space).tolist()
                 elif operation == "lookup_execution_receipt" and role == "B":
                     request_id, = request["args"]
                     cached = receipts.get(f"execute:{request_id}")
@@ -399,11 +421,21 @@ def verify_owner_exit(system, execution, scheduler, goal, generator, b_log):
             "resolved": False}
 
 
-def run(out, *, seed, timeout_ms, backend, lost_reply=False, owner_exit=False):
+def run(out, *, seed, timeout_ms, backend, lost_reply=False, owner_exit=False, numeric_goal=False):
+    if numeric_goal and (backend != "mab" or lost_reply or owner_exit):
+        raise ValueError("The numeric goal case requires the native mAb backend without a reply fault")
+    started = monotonic()
     out.mkdir(parents=True, exist_ok=False)
     trace = []
     runs = {"backend": backend, "seed": seed, "rpc_timeout_ms": timeout_ms}
     generator = None
+    numeric_options = {}
+    if numeric_goal:
+        directory = Path(__file__).resolve().parents[2] / "configs/goals"
+        numeric_options = {
+            "goal_spec": json.loads((directory / "mab_public_buffer_goal.json").read_text()),
+            "goal_registry": json.loads((directory / "mab_public_buffer_registry.json").read_text()),
+        }
     if backend == "learning-fixture":
         generator, runs["weight_sha256"] = frozen_policy()
     goal = {"task_type": "control_cycle", "description": f"C distributed {backend} acceptance"}
@@ -419,14 +451,46 @@ def run(out, *, seed, timeout_ms, backend, lost_reply=False, owner_exit=False):
             reply_fault = "exit" if owner_exit else "delay" if lost_reply else None
             execution = ExecutionProxy(start(
                 "B", backend=backend, max_steps=12, b_log=str(b_log),
-                reply_fault=reply_fault, reply_delay_seconds=1.5 * timeout_ms / 1000))
+                reply_fault=reply_fault, reply_delay_seconds=1.5 * timeout_ms / 1000, **numeric_options))
             spaces = execution.remote.call("spaces")
             execution.adapter = AdapterProxy(execution.remote, spaces)
-            monitor = RoleProxy(start("D", **spaces))
+            execution.reset(seed=seed)
+            metadata = execution.adapter.metadata
+            if backend == "mab":
+                reference = execution.remote.call("reference_action")
+
+                def generator(_observation, _space, _attempt=0):
+                    return reference
+
+            monitor = RoleProxy(start("D", **spaces, metadata=metadata))
+            monitor.process_rules = SimpleNamespace(enabled=backend == "mab")
             scheduler = SchedulingProxy(start("C", lease_seconds=10), execution)
             system = MultiAgentSystem(executor=execution, monitor=monitor,
                                       scheduler=scheduler, event_path=out / "A_events.jsonl")
-            execution.reset(seed=seed)
+            runs["environment_id"] = metadata.get("environment_id")
+            runs["role_process_ids"] = {"A": mp.current_process().pid, "B": execution.remote.process.pid,
+                                          "C": scheduler.remote.process.pid, "D": monitor.remote.process.pid}
+            if numeric_goal:
+                execution.adapter._xscale = execution.remote.call("observation_scale")
+
+                def buffer_policy(_observation, _space, _attempt=0):
+                    return execution.remote.call("buffer_action", execution.adapter.state_version)
+
+                result = run_numeric_goal(system, numeric_options["goal_spec"], numeric_options["goal_registry"],
+                                          environment="MAbEnvGym", timeout_seconds=90 - (monotonic() - started),
+                                          policy=buffer_policy)
+                summary = result["summary"]
+                heights = [sample["observation"][17] for sample in result["samples"]]
+                elapsed = monotonic() - started
+                assert summary["status"] == "succeeded" and summary["consecutive_steps"] >= 3 and elapsed <= 90
+                assert len(set(runs["role_process_ids"].values())) == 4
+                assert heights[0] > 15.05 and not scheduler.active_agent_tasks and not execution._pending
+                assert len([row for row in trace if row["role"] == "B" and row["operation"] == "buffer_action"]) == summary["step_count"]
+                runs["numeric_goal"] = {**summary, "buffer_heights_dm": heights,
+                                        "whole_run_wall_seconds": elapsed, "B_computed_policy": True}
+                (out / "summary.json").write_text(json.dumps(runs, ensure_ascii=False, indent=2) + "\n",
+                                                  encoding="utf-8")
+                return
             if owner_exit:
                 runs["owner_exit"] = verify_owner_exit(system, execution, scheduler, goal, generator, b_log)
                 d_path.write_text(json.dumps(monitor.get_logs(), ensure_ascii=False, indent=2), encoding="utf-8")
@@ -479,7 +543,11 @@ def run(out, *, seed, timeout_ms, backend, lost_reply=False, owner_exit=False):
             assert runs["rejected"]["failure_reason"] == "safety_rejected"
             assert runs["rejected"]["step_calls"] == baseline + 2
             assert runs["rejected"]["all_C_locks_released"]
-            d_path.write_text(json.dumps(monitor.get_logs(), ensure_ascii=False, indent=2), encoding="utf-8")
+            reviews = monitor.get_logs()
+            if backend == "mab":
+                assert len(set(runs["role_process_ids"].values())) == 4
+                assert any(row.get("rule_version") == "mab-live-buffer-envelope-20261128" for row in reviews)
+            d_path.write_text(json.dumps(reviews, ensure_ascii=False, indent=2), encoding="utf-8")
         finally:
             (out / "wire.jsonl").write_text("".join(json.dumps(event, ensure_ascii=False, allow_nan=False) + "\n"
                                                    for event in trace), encoding="utf-8")
@@ -491,10 +559,11 @@ if __name__ == "__main__":
     parser.add_argument("--out", type=Path, required=True)
     parser.add_argument("--seed", type=int, default=1101)
     parser.add_argument("--timeout-ms", type=int, default=750)
-    parser.add_argument("--backend", choices=("atropine", "learning-fixture"), default="atropine")
+    parser.add_argument("--backend", choices=("atropine", "mab", "learning-fixture"), default="atropine")
     faults = parser.add_mutually_exclusive_group()
     faults.add_argument("--lost-reply", action="store_true")
     faults.add_argument("--owner-exit", action="store_true")
+    faults.add_argument("--numeric-goal", action="store_true")
     args = parser.parse_args()
     run(args.out, seed=args.seed, timeout_ms=args.timeout_ms, backend=args.backend,
-        lost_reply=args.lost_reply, owner_exit=args.owner_exit)
+        lost_reply=args.lost_reply, owner_exit=args.owner_exit, numeric_goal=args.numeric_goal)

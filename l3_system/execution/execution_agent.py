@@ -33,9 +33,10 @@ class ExecutionAgent:
         with self.log_path.open('a', encoding='utf-8') as stream:
             stream.write(line + '\n')
 
-    def reset(self, seed=1101):
+    def reset(self, seed=1101, *, initial_state=None):
         self._pending.clear()
-        observation = self.adapter.reset(seed=seed)
+        options = {"initial_state": initial_state} if initial_state is not None else {}
+        observation = self.adapter.reset(seed=seed, **options)
         self._record('environment_reset', seed=seed, observation=observation,
                      state_version=self.adapter.state_version,
                      step_count=self.adapter.step_count)
