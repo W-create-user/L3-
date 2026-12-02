@@ -4,7 +4,9 @@
 
 [2026-12-01 审查修复与复验](docs/audit_repairs_20261201.md)涵盖大模型预览、mAb 消息路由和故障重分配。[运行镜像](docs/runtime_release.md)给出基于固定版本的双环境复现入口。
 
-[2026-12-02 原生 mAb 四进程与 A08 公开演练](docs/mab_research_integration_20261202.md)提供数值目标、故障恢复和三臂配对的复现入口。公开工作台可打开[第 13 版](https://l3-pharma-workbench.ratedsnapdragon7.chatgpt.site/?release=13)。
+[2026-12-02 原生 mAb 四进程与 A08 公开演练](docs/mab_research_integration_20261202.md)提供数值目标、故障恢复和三臂配对的复现入口。[公开工作台第 15 版](https://l3-pharma-workbench.ratedsnapdragon7.chatgpt.site/)提供五个浏览器仿真环境。
+
+[公开仿真收尾验收](docs/final_simulation_closeout.md)提供一次运行的复验入口，覆盖两套原生环境、mAb 联合资源调度、跨进程恢复、D 专项与 D24/A08 完整公开对照。
 
 2026-11-28 按《项目修改后的版本》修复与逐项核验见 [本轮说明](docs/项目书对齐修复_20261128.md)。本地 mAb 已接入可选液位比例控制和默认模型液位围栏；目标判据使用裁剪前状态。科研指标、跨工序协同和外部成果仍按原要求保留，不能用软件测试代替结题验收。
 

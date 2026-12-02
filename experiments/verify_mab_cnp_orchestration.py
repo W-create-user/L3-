@@ -102,7 +102,7 @@ def main():
                 "C05_contract_confirmed": False,
                 "formal_holdout": False,
                 "production_acceptance": False,
-                "R03_runtime_enabled": False,
+                "R03_runtime_enabled": bool(cycle_results) and all(row["summary"]["R03_runtime_enabled"] for row in cycle_results),
                 "takeover_required": bool(orchestrator.takeover_required or orchestrator.gateway.takeover_required),
             },
             "cycles": cycle_results,

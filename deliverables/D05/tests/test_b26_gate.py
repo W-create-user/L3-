@@ -21,6 +21,22 @@ class B26GateTests(unittest.TestCase):
  def test_hard_rejection_cannot_be_overridden_by_cache(self):
   g=self.gate();r=self.request();g.check_request(r);g.hard.check_request=lambda r,o:{'decision':'reject'}
   self.assertEqual(g.check_request(r)['decision'],'reject');self.assertEqual(g.count,1)
+ def test_preclip_hard_rejection_blocks_even_before_window_is_full(self):
+  g = self.gate()
+  g.values = []; g.versions = []
+  obs = [0.] * 1970
+  raw = obs.copy(); raw[17] = 20.
+  g.backend.metadata = {'episode_id':'e'}
+  g.backend.get_observation = lambda: obs
+  g.hard.check_observation = lambda value: {'approved': value[17] == 0}
+  step = {'success':True,'state_version':4,'observation':obs}
+  with self.assertRaisesRegex(ValueError, 'pre-clip'):
+   g.observe_executed(step)
+  g.failed = False
+  g.observe_executed({**step, 'raw_preclip_observation':raw})
+  self.assertTrue(g.failed)
+  self.assertEqual(g.values, [])
+  self.assertEqual(g.count, 0)
  def test_every_candidate_exception_latches_outer_guard(self):
   class Base:
    def acknowledge(self,r):raise ValueError('bad typed receipt')

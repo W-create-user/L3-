@@ -4,6 +4,7 @@ Caller must obtain card hash and binding from its own trusted training record,
 not from an untrusted bundle. Hashes are integrity checks, not signatures.
 """
 import hashlib
+import io
 import json
 from pathlib import Path
 import re
@@ -19,6 +20,19 @@ from .multimodal_model import FusionBaseline
 
 def _sha(path):return hashlib.sha256(path.read_bytes()).hexdigest()
 
+
+
+def _verified_bytes(directory, name, expected_hash, *, size_limit=None):
+    path = (directory / name).resolve()
+    if not path.is_relative_to(directory):
+        raise ValueError('bundle path escapes its source directory')
+    with path.open('rb') as stream:
+        data = stream.read() if size_limit is None else stream.read(size_limit + 1)
+    if size_limit is not None and len(data) > size_limit:
+        raise ValueError('bundle size exceeds its schema limit')
+    if hashlib.sha256(data).hexdigest() != expected_hash:
+        raise ValueError(f'trusted {name} fingerprint/hash mismatch')
+    return data
 
 def _binding(value):
     if (not isinstance(value,dict) or value.get('schema_version')!='AnomalyBinding/1.0'
@@ -78,21 +92,18 @@ def save_bundle(directory,model,vectorizer,nb,*,binding,label_scope):
 
 def load_trusted_bundle(directory,*,expected_card_sha256,expected_binding):
     _binding(expected_binding);directory=Path(directory).resolve()
-    for name,limit in (('card.json',100000),('text.json',1000000),('weights.pt',64000000)):
-        path=(directory/name).resolve()
-        if not path.is_relative_to(directory) or path.stat().st_size>limit:raise ValueError('bundle path or size invalid')
-    if _sha(directory/'card.json')!=expected_card_sha256:raise ValueError('trusted card fingerprint mismatch')
     def invalid(value):raise ValueError('nonfinite bundle JSON')
-    card=json.loads((directory/'card.json').read_text(),parse_constant=invalid)
+    card = json.loads(_verified_bytes(directory, 'card.json', expected_card_sha256, size_limit=100000),
+                      parse_constant=invalid)
     if (card.get('schema_version')!='D04Bundle/0.1' or card.get('binding')!=expected_binding
             or card.get('binding_sha256')!=fingerprint(expected_binding) or card.get('versions')!=_versions()
             or card.get('deployment_authorized') is not False or card.get('mode') not in ('concat','attention')
             or type(card.get('width'))is not int or not 1<=card['width']<=256):
         raise ValueError('bundle version, semantics or experimental scope mismatch')
     if set(card['files'])!={'weights.pt','text.json'}:raise ValueError('unexpected bundle files')
-    for name,want in card['files'].items():
-        if _sha(directory/name)!=want:raise ValueError('bundle file hash mismatch')
-    text=json.loads((directory/'text.json').read_text(),parse_constant=invalid)
+    text = json.loads(_verified_bytes(directory, 'text.json', card['files']['text.json'], size_limit=1000000),
+                      parse_constant=invalid)
+    weights = _verified_bytes(directory, 'weights.pt', card['files']['weights.pt'], size_limit=64000000)
     vocabulary=text['vocabulary'];n=len(vocabulary)
     if (not 1<=n<=256 or any(not isinstance(k,str) or type(v)is not int for k,v in vocabulary.items())
             or sorted(vocabulary.values())!=list(range(n))):raise ValueError('invalid vocabulary')
@@ -112,7 +123,7 @@ def load_trusted_bundle(directory,*,expected_card_sha256,expected_binding):
         if nb.classes_.tolist()!=[0.,1.]:raise ValueError('binary baseline classes required')
         nb.n_features_in_=n
     model=FusionBaseline(n,mode=card['mode'],width=card['width'],visual_pretrained=card.get('pretrained_visual_weights',False))
-    tensors=torch.load(directory/'weights.pt',map_location='cpu',weights_only=True)
+    tensors=torch.load(io.BytesIO(weights),map_location='cpu',weights_only=True)
     if any(not torch.isfinite(value).all() for value in tensors.values()):raise ValueError('nonfinite checkpoint')
     model.load_state_dict(tensors,strict=True);model.eval()
     return model,vectorizer,nb,card

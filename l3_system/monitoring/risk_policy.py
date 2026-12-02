@@ -87,7 +87,11 @@ class RiskPolicy:
         if evidence.data_quality=='degraded':
             self.clean=0;self.latched=True;self.ack=False;self.review=None
             return self._result(2,'degraded_data')
-        self.clean=self.clean+1 if contiguous else 1
+        if not contiguous:
+            self._latch('missing_intermediate_states')
+            self.clean = 1
+            return self._result(3, 'missing_intermediate_states')
+        self.clean += 1
         if self.latched and self.ack and self.clean>=self.required:self.latched=False
         if self.latched:return self._result(2,'recovery_review_pending')
         return self._result(1,'eligible_for_action_gate_review')

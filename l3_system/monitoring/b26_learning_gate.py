@@ -54,8 +54,8 @@ class B26LearningGate:
         self.events.append({'kind':kind,'episode_id':self.episode,'state_version':self.backend.state_version,'monotonic':time.monotonic(),**fields})
     def _fault(self,reason):
         self.failed=True;self.last=self.policy._latch(reason);self._event('takeover',reason=reason)
-    def _current(self):
-        return (not self.failed and not self.backend.done and self.backend.metadata['episode_id']==self.episode and self.versions
+    def _current(self, *, allow_terminal=False):
+        return (not self.failed and (allow_terminal or not self.backend.done) and self.backend.metadata['episode_id']==self.episode and self.versions
             and self.versions[-1]==self.backend.state_version and self.observed is not None
             and 0<=time.monotonic()-self.observed<=self.config['observation_max_age_seconds']
             and np.array_equal(self.backend.get_observation(),self.values[-1]))
@@ -70,11 +70,27 @@ class B26LearningGate:
             or not np.array_equal(obs,result.get('observation'))
             or self.versions and self.backend.state_version!=self.versions[-1]+1):
             self._fault('invalid_or_unknown_executed_state');raise ValueError('fresh successful step required')
+        raw = result.get('raw_preclip_observation')
+        if raw is None:
+            self._fault('missing_preclip_observation')
+            raise ValueError('pre-clip mAb observation evidence required')
+        try:
+            hard = self.hard.check_observation(raw)['approved'] is True
+        except Exception:
+            self._fault('preclip_hard_review_unavailable')
+            raise
+        if not hard:
+            self._fault('hard_rule_rejection')
+            return
         self.values=(self.values+[obs.tolist()])[-4:];self.versions=(self.versions+[self.backend.state_version])[-4:];self.observed=time.monotonic()
         if len(self.values)<4:self._event('restricted_history',records=len(self.values));return
         score=self._score('post-'+str(self.backend.state_version))
-        if score['status']!='scored':self._fault(score.get('reason','model_unavailable'));return
-        hard=self.hard.check_observation(obs)['approved']
+        if score.get('status') != 'scored' or type(score.get('anomalous')) is not bool:
+            self._fault(score.get('reason', 'model_unavailable'))
+            return
+        if not self._current(allow_terminal=True):
+            self._fault('stale_context_after_inference')
+            return
         self.last=self.policy.evaluate(RiskEvidence(self.episode,self.backend.state_version,hard,'valid',True,score['anomalous'],'in_scope'))
         self._event('post_review',model=score,risk=self.last)
         if self.last['risk_level']==3:self.failed=True
@@ -92,6 +108,8 @@ class B26LearningGate:
         if request.get('episode_id')!=self.episode or request.get('state_version')!=self.backend.state_version:return reject('request_context_mismatch')
         if self.last is None or self.last['risk_level']!=1:return reject('manual_recovery_review_required',2)
         ident=request.get('request_id')
+        if not isinstance(ident, str) or not ident.strip():
+            return reject('invalid_request_id')
         signature=json.dumps({k:request.get(k) for k in ('request_id','task_id','subtask_id','episode_id','state_version','action')},sort_keys=True,allow_nan=False)
         if ident in self.cache:
             old_signature,old_decision=self.cache[ident]
@@ -100,8 +118,11 @@ class B26LearningGate:
             return copy.deepcopy(old_decision)
         score=self._score('pre-'+str(ident))
         self._event('pre_review',request_id=request.get('request_id'),model=score)
-        if score['status']!='scored' or score['anomalous']:
+        if score.get('status') != 'scored' or score.get('anomalous') is not False:
             self._fault(score.get('reason','statistical_anomaly'));return reject('learned_model_blocked')
+        if not self._current():
+            self._fault('stale_context_after_inference')
+            return reject('stale_context_after_inference')
         decision={**hard,'model_sha256':self.config['model_sha256'],'gate_scope':'B26_development_extension_only'}
         self.cache[ident]=(signature,copy.deepcopy(decision));return decision
     def close(self):self.service.close()

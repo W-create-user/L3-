@@ -102,6 +102,91 @@ def run_case(case, *, departed, reject_post_step, partition, controller, output)
         }
 
 
+
+def run_dispatch_case(case, partition, controller, output):
+    with MAbAdapter(max_steps=10) as adapter:
+        adapter.reset(seed=1610)
+        current_time = [time.monotonic()]
+        monitor = build_monitor(adapter)
+        review = monitor.check_request
+        if case in {"shared_worker", "no_feasible_matching"}:
+            registry = WorkerRegistry(60.0)
+            workers = [
+                ("shared", {"mab_upstream_action", "mab_buffer_action"}, 1.0),
+                ("capture-only", {"mab_capture_action"}, 1.0),
+            ]
+            if case == "shared_worker":
+                workers.append(("upstream-only", {"mab_upstream_action"}, 2.0))
+            for ident, capabilities, cost in workers:
+                registry.register(Worker(ident, frozenset(capabilities), frozenset({"MAbEnvGym"}),
+                                         cost, current_time[0]))
+        else:
+            registry = worker_registry()
+            current_time[0] = time.monotonic()
+
+            def change_during_review(request, observation):
+                result = review(request, observation)
+                if case == "worker_departed_during_review":
+                    worker = registry.workers[PRIMARY]
+                    registry.update(worker, heartbeat=current_time[0], load=worker.load, available=False)
+                else:
+                    current_time[0] += 2.0
+                return result
+
+            monitor.check_request = change_during_review
+
+        executor = ExecutionAgent(adapter, log_path=output / case / "B_events.jsonl")
+        orchestrator = MAbJointOrchestrator(
+            executor=executor, monitor=monitor, partition_config=partition,
+            buffer_policy=BufferLevelPID(adapter, controller), worker_registry=registry,
+            clock=lambda: current_time[0], cycle_timeout_seconds=5.0, lease_duration_seconds=1.0,
+        )
+        result = orchestrator.run_cycle()
+        summary = result["summary"]
+        assignments = {actor: award["winner_id"] for actor, award in result["C_assignments"].items()}
+        receipt = result["B_D_gateway_record"]["execution_result"] or {}
+        safety = receipt.get("safety_decision") or {}
+        filtered = result["C_workers_reserved_for_other_components"]
+        steps = adapter.step_calls
+        recovery = None
+        checks = {
+            "expected_native_calls": adapter.step_calls == int(case == "shared_worker"),
+            "expected_outcome": summary["success"] is (case == "shared_worker"),
+            "resource_cleanup": summary["C_locks_released"] and not executor._pending,
+            "native_d_fence_enabled": summary["R03_runtime_enabled"],
+        }
+        if case == "shared_worker":
+            checks["complete_matching"] = assignments == {
+                "upstream": "upstream-only", "buffer": "shared", "capture": "capture-only",
+            } and filtered == {"upstream": ["shared"]}
+        elif case == "no_feasible_matching":
+            checks["no_partial_award"] = not assignments and len(result["C_awards"]) == 1
+        else:
+            checks["paused_after_reservation_loss"] = (
+                summary["takeover_required"] and safety.get("rule_id") == "C-LEASE-INVALID"
+                and summary["C_feedback_receipts"] == 3
+                and all(row["feedback"]["outcome"] == "not_executed" for row in result["C_feedback"])
+            )
+            try:
+                orchestrator.acknowledge_after_reset(operator="native-check", reason=case)
+                checks["same_episode_recovery_blocked"] = False
+            except RuntimeError:
+                checks["same_episode_recovery_blocked"] = adapter.step_calls == steps
+            monitor.check_request = review
+            worker = registry.workers[PRIMARY]
+            registry.update(worker, heartbeat=current_time[0], load=worker.load, available=True)
+            executor.reset(seed=1610)
+            recovery = orchestrator.acknowledge_after_reset(operator="native-check", reason=case)
+            restarted = orchestrator.run_cycle()
+            checks["confirmed_new_episode_steps_once"] = (
+                recovery["step_delta"] == 0 and restarted["summary"]["success"]
+                and restarted["summary"]["B_step_delta"] == 1 and adapter.step_calls == steps + 1
+            )
+        return {"case": case, "steps": steps, "assignments": assignments, "recovery": recovery,
+                "filtered_workers": filtered, "rule_id": safety.get("rule_id"),
+                "takeover_required": summary["takeover_required"], "checks": checks,
+                "passed": all(checks.values())}
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--output", required=True, type=Path)
@@ -118,7 +203,10 @@ def main():
     ):
         cases.append(run_case(case, departed=departed, reject_post_step=reject_post_step,
                               partition=partition, controller=controller, output=args.output))
-    report = {"scope": "native mAb simulator, redundant logical workers, injected faults",
+    for case in ("shared_worker", "no_feasible_matching", "worker_departed_during_review",
+                 "lease_expired_during_review"):
+        cases.append(run_dispatch_case(case, partition, controller, args.output))
+    report = {"scope": "native mAb simulator, logical resource contention and injected faults",
               "passed": all(row["passed"] for row in cases), "cases": cases, "source": source_evidence(ROOT)}
     (args.output / "summary.json").write_text(json.dumps(report, indent=2) + "\n", encoding="utf-8")
     print(json.dumps(cases, indent=2))

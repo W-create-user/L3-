@@ -45,6 +45,16 @@ class RiskPolicyTests(unittest.TestCase):
         p=RiskPolicy();p.evaluate(self.evidence());p.acknowledge_review('e1',state_version=p.version,reviewer_ref='test-review')
         self.assertEqual(p.evaluate(self.evidence(5))['clean_observations'],1)
 
+    def test_gap_invalidates_previously_recovered_state(self):
+        p = RiskPolicy()
+        self.recover(p)
+        result = p.evaluate(self.evidence(4))
+        self.assertEqual(result['risk_level'], 3)
+        self.assertFalse(result['review_acknowledged'])
+        for version in (5, 6):
+            self.assertEqual(p.evaluate(self.evidence(version))['risk_level'], 2)
+        self.assertEqual(p.confirm_recovery('e1', state_version=6, reviewer_ref='new-review')['risk_level'], 1)
+
     def test_new_episode_requires_reset_and_review(self):
         p=RiskPolicy();self.recover(p)
         with self.assertRaises(ValueError):p.evaluate(self.evidence(0,episode_id='e2'))

@@ -54,6 +54,17 @@ class JointGatewayTests(unittest.TestCase):
     def test_reset_stales_pending_components(self):
         c=self.begin();self.fill(c);self.e.reset(seed=2)
         r=self.g.finish('cycle');self.assertEqual(r['status'],'stale_round');self.assertIsNone(r['observation_after']);self.assertEqual(self.a.step_calls,0)
+    def test_stale_round_requires_another_explicit_reset_before_recovery(self):
+        self.g.begin('first')
+        self.a.reset()
+        self.assertEqual(self.g.abort('first')['status'], 'stale_round')
+        self.assertTrue(self.g.takeover_required)
+        with self.assertRaises(RuntimeError):
+            self.g.acknowledge_after_reset(operator='operator', reason='test')
+        self.a.reset()
+        self.g.acknowledge_after_reset(operator='operator', reason='fresh episode')
+        self.assertFalse(self.g.takeover_required)
+
     def test_d_rejection_has_no_action_reward_or_training_transition(self):
         c=self.begin();self.submit(c,'left',[2,0]);self.submit(c,'right',[0,0]);r=self.g.finish('cycle')
         self.assertTrue(r['rejected']);self.assertFalse(r['executed']);self.assertIsNone(r['executed_joint_action']);self.assertIsNone(r['reward'])
