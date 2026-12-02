@@ -9,11 +9,14 @@ C10 支持 `--backend mab`。A 作为本地协调进程，C 负责调度与资�
 ```bash
 python -m experiments.setup_a_mab
 python -m deliverables.C10.live --backend mab --timeout-ms 2000 --out outputs/mab-normal
+python -m deliverables.C10.live --backend mab --numeric-goal --timeout-ms 2000 --out outputs/mab-goal
 python -m deliverables.C10.live --backend mab --timeout-ms 1200 --lost-reply --out outputs/mab-delayed
 python -m deliverables.C10.live --backend mab --timeout-ms 1200 --owner-exit --out outputs/mab-owner-exit
 ```
 
 正常案覆盖 C 退出后暂停、重启和恢复、D 拒绝及重复请求去重。迟到案由 C 对账 B 已执行的关联回执，旧请求编号无法释放锁。执行所有者退出案保留当时的资源锁，阻断恢复及新动作，等待人工对账。各案的 `summary.json` 记录 PID、状态和实际步进。
+
+数值目标案由 A 规划，C 授予任务，B 在独立进程按当前状态版本计算 P 候选动作，D 审核后 B 步进。公开夹具从液位约 15.30 dm 启动，随后三个有效步的液位均约为 15.00 dm。该案例使用单回合缓冲罐目标。
 
 ## A08 三臂共用同一围栏
 
