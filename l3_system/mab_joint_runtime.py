@@ -8,10 +8,28 @@ from uuid import uuid4
 
 import numpy as np
 
+from l3_system.algorithms.cnp_protocol import CNPError
 from l3_system.decision_agent import DecisionAgent
 from l3_system.execution.joint_action_gateway import JointActionGateway
 from l3_system.scheduling.leased_scheduler import LeasedScheduler
 from l3_system.scheduling.worker_registry import Worker, WorkerRegistry
+
+
+def _can_match_workers(candidate_sets, reserved_worker):
+    """Find a distinct available worker per remaining component."""
+    held_by = {}
+
+    def assign(component, seen):
+        for worker in candidate_sets[component]:
+            if worker == reserved_worker or worker in seen:
+                continue
+            seen.add(worker)
+            if worker not in held_by or assign(held_by[worker], seen):
+                held_by[worker] = component
+                return True
+        return False
+
+    return all(assign(component, set()) for component in range(len(candidate_sets)))
 
 
 class MAbJointOrchestrator:
@@ -58,6 +76,7 @@ class MAbJointOrchestrator:
         self.worker_registry = worker_registry if worker_registry is not None else WorkerRegistry(heartbeat_timeout=60.0)
         self.buffer_policy = buffer_policy
         self.takeover_required = False
+        self._takeover_episode = None
         self._validate_partition_policy_contract()
         self.gateway = JointActionGateway(
             executor, monitor, self.partition_config, clock=self.clock
@@ -121,6 +140,27 @@ class MAbJointOrchestrator:
             task, now=now, environment="MAbEnvGym", base_cost=1.0,
             occupied=set(self.scheduler.active_agent_tasks) - {current_winner},
         )
+
+    def _joint_bids(self, task, remaining_tasks, now):
+        bids = self._bids(task, now)
+        remaining_candidates = [[bid["agent_id"] for bid in self._bids(remaining, now)]
+                                for remaining in remaining_tasks]
+        viable = [bid for bid in bids if _can_match_workers(remaining_candidates, bid["agent_id"])]
+        filtered = sorted({bid["agent_id"] for bid in bids} - {bid["agent_id"] for bid in viable})
+        return viable, filtered
+
+    def _dispatch_ready(self, tasks, assignments):
+        now = self.clock()
+        for task in tasks:
+            assignment = assignments[task["constraints"]["actor_id"]]
+            try:
+                self.scheduler.assignment_for_execution(assignment, now=now)
+            except CNPError:
+                return False
+            winner = assignment["winner_id"]
+            if not any(bid["agent_id"] == winner for bid in self._bids(task, now, current_winner=winner)):
+                return False
+        return True
 
     def _propose(self, actor, local_observation, action_indices):
         if actor == "upstream":
@@ -200,18 +240,23 @@ class MAbJointOrchestrator:
         feedback = []
         discarded_assignments = []
         awards = []
+        filtered_workers = {}
         buffer_candidate_pending = False
         try:
             self._refresh_worker_heartbeats(self.clock())
             self.scheduler.register_tasks(tasks)
-            for task in tasks:
+            for index, task in enumerate(tasks):
                 now = self.clock()
-                awards.append(self.scheduler.schedule(
-                    task, self._bids(task, now), now=now, lease_duration=self.lease_duration_seconds,
-                ))
+                viable, filtered = self._joint_bids(task, tasks[index + 1:], now)
+                if filtered:
+                    filtered_workers[task["constraints"]["actor_id"]] = filtered
+                award = self.scheduler.schedule(
+                    task, viable, now=now, lease_duration=self.lease_duration_seconds,
+                )
+                awards.append(award)
+                if award["assignment_status"] != "awarded":
+                    raise RuntimeError("cnp_component_unassigned")
             assignments = self._collect_awarded_assignments(plan)
-            if any(row["assignment_status"] != "awarded" for row in awards):
-                raise RuntimeError("cnp_component_unassigned")
             for task in tasks:
                 actor = task["constraints"]["actor_id"]
                 assignment = assignments[actor]
@@ -247,7 +292,9 @@ class MAbJointOrchestrator:
                 if accepted["status"] != "accepted":
                     raise RuntimeError(f"Component {actor} was not accepted")
                 actions[actor] = action.tolist()
-            record = self.gateway.finish(cycle_id)
+            record = self.gateway.finish(
+                cycle_id, dispatch_guard=lambda: self._dispatch_ready(tasks, assignments),
+            )
         except Exception as error:
             record = self.gateway.abort(cycle_id, reason=f"component_orchestration_error:{type(error).__name__}")
             orchestration_error = type(error).__name__ + ": " + str(error)
@@ -275,6 +322,7 @@ class MAbJointOrchestrator:
         feedback, c_error = self._safe_terminal_feedback(assignments, record)
         result = self._result(plan, awards, assignments, actions, feedback, record, cycle_id)
         result["C_discarded_assignments"] = discarded_assignments
+        result["C_workers_reserved_for_other_components"] = filtered_workers
         result["D_post_step_review"] = post_review
         if orchestration_error is not None:
             result["orchestration_error"] = orchestration_error
@@ -284,10 +332,37 @@ class MAbJointOrchestrator:
             result["C_feedback_error"] = c_error
         return result
 
+    def acknowledge_after_reset(self, *, operator, reason):
+        """Confirm a new native episode after a known blocked or rejected cycle."""
+        if not self.takeover_required:
+            raise RuntimeError("No joint-cycle takeover is pending")
+        if not all(isinstance(text, str) and text.strip() for text in (operator, reason)):
+            raise ValueError("Operator identity and reason are required")
+        if self.scheduler.active_agent_tasks or self.executor._pending:
+            raise RuntimeError("Unresolved assignments or execution requests require reconciliation")
+        self.adapter.require_ready()
+        episode_id = self.adapter.metadata["episode_id"]
+        if episode_id == self._takeover_episode or self.adapter.step_count != 0:
+            raise RuntimeError("An explicit fresh episode with zero steps is required")
+        review = self.monitor.check_observation(self.executor.get_safety_observation())
+        if review.get("approved") is not True:
+            raise RuntimeError("The new episode did not pass D's initial-state review")
+        self.buffer_policy.reset()
+        if self.gateway.takeover_required:
+            self.gateway.acknowledge_after_reset(operator=operator, reason=reason)
+        previous_episode = self._takeover_episode
+        self._takeover_episode = None
+        self.takeover_required = False
+        return {"event": "joint_takeover_confirmed", "operator": operator, "reason": reason,
+                "previous_episode_id": previous_episode, "episode_id": episode_id,
+                "state_version": self.adapter.state_version, "step_delta": 0}
+
     def _result(self, plan, awards, assignments, actions, feedback, record, cycle_id):
         c_locks_released = not bool(self.scheduler.active_agent_tasks)
         if not c_locks_released or record["takeover_required"]:
             self.takeover_required = True
+        if self.takeover_required:
+            self._takeover_episode = self.adapter.metadata["episode_id"]
         c_scheduler_called = any(
             task["subtask_id"] in self.scheduler.tasks for task in plan["component_tasks"]
         )
@@ -316,7 +391,7 @@ class MAbJointOrchestrator:
                 "training_ready": False,
                 "C05_contract_confirmed": False,
                 "production_acceptance": False,
-                "R03_runtime_enabled": False,
+                "R03_runtime_enabled": bool(getattr(getattr(self.monitor, "process_rules", None), "enabled", False)),
                 "takeover_required": bool(self.takeover_required or record["takeover_required"]),
             },
             "parent_plan": plan["parent_task"],

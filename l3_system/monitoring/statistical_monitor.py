@@ -23,11 +23,14 @@ class StatisticalMonitoringAgent(MonitoringAgent):
         try:
             packet=self.window_provider()
             if self.binding is not None:
-                packet=check_window(packet,self.trusted_context_provider(),self.binding,self.detector.window_size)
+                context = deepcopy(self.trusted_context_provider())
+                packet=check_window(packet,context,self.binding,self.detector.window_size)
             window=np.asarray(packet)
             if window.shape!=(self.detector.window_size,self.detector.dimension) or not np.array_equal(window[-1],observation):
                 raise ValueError('window is stale or insufficient')
             scored=self.detector.score(window)
+            if self.binding is not None and self.trusted_context_provider() != context:
+                raise ValueError('trusted context changed during inference')
             if type(scored.get('anomalous')) is not bool:raise ValueError('invalid detector verdict')
             reason='Statistical anomaly; request review, not a certified process hazard'
         except Exception as exc:
@@ -51,10 +54,12 @@ class StatisticalMonitoringAgent(MonitoringAgent):
         if self.binding is not None and decision['decision']=='pass':
             try:
                 context=self.trusted_context_provider()
-                if type(action_request.get('state_version')) is not int or action_request['state_version']!=context['state_version']:
-                    raise ValueError('request state version differs from trusted live context')
+                if (type(action_request.get('state_version')) is not int
+                        or action_request['state_version'] != context['state_version']
+                        or ('episode_id' in action_request and action_request['episode_id'] != context['episode_id'])):
+                    raise ValueError('request differs from trusted live episode or state version')
             except Exception:
-                reason='Request/live state version unavailable or mismatched'
+                reason='Request/live episode or state version unavailable or mismatched'
                 decision.update(decision='reject',rule_id='R-03-STAT',reason=reason,risk_level=3)
                 self.logs[-1].update(approved=False,status='Reject',level=3,rule_id='R-03-STAT',reason=reason,intervention='BLOCK')
         if self.logs and 'statistical_result' in self.logs[-1]:

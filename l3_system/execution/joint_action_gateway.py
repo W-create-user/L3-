@@ -67,8 +67,8 @@ class JointActionGateway:
         row=self._rounds[cycle_id]
         success=bool(result and result.get('success') is True and result.get('executed') is True and step_delta==1)
         uncertain=step_delta!=0 and not success
-        if uncertain or (result and result.get('execution_status')=='rejected'):
-            self.takeover_required=True;self._latched_episode=row['episode_id']
+        if status=='stale_round' or uncertain or (result and result.get('execution_status')=='rejected'):
+            self.takeover_required=True;self._latched_episode=self._context()[1]
         record={'cycle_id':cycle_id,'status':status,'finalized':True,'success':success,
                 'requested_joint_action':joint.tolist() if joint is not None else None,
                 'executed_joint_action':copy.deepcopy(result.get('action')) if result and result.get('executed') is True else None,
@@ -110,10 +110,11 @@ class JointActionGateway:
         if cycle_id not in self._rounds:raise ValueError('Unknown cycle')
         if cycle_id in self._results:raise RuntimeError('Cycle already closed')
         row=self._rounds[cycle_id]
+        if (self._context()!=(row['state_version'],row['episode_id'])
+                or self.adapter.step_calls != row['step_calls']):
+            return self._finish_record(cycle_id,'stale_round',reason='Environment changed since begin')
         if self._now()>=row['deadline']:
             return self._finish_record(cycle_id,'timeout',reason='Missing/late components; no default actions are filled')
-        if self._context()!=(row['state_version'],row['episode_id']):
-            return self._finish_record(cycle_id,'stale_round',reason='Environment changed since begin')
         return None
     def submit(self, cycle_id, actor_id, action, *, state_version, episode_id, coordinate):
         with self._lock:
@@ -139,7 +140,7 @@ class JointActionGateway:
                 self._finish_record(cycle_id,'invalid_component')
                 raise
             return {'status':'accepted','finalized':False,'missing_actors':sorted(set(self.partitions)-row['components'].keys())}
-    def finish(self, cycle_id):
+    def finish(self, cycle_id, *, dispatch_guard=None):
         with self._lock:
             if cycle_id in self._results:return copy.deepcopy(self._results[cycle_id])
             closed=self._valid_open(cycle_id)
@@ -158,8 +159,16 @@ class JointActionGateway:
                     raise RuntimeError('Context changed before D review')
                 if self._context()!=(row['state_version'],row['episode_id']):raise RuntimeError('External step/reset detected')
                 review=self.monitor.check_request(request,observation)
+                if (dispatch_guard is not None and isinstance(review, dict) and review.get('decision')=='pass'
+                        and dispatch_guard() is not True):
+                    return {'task_id':request['task_id'],'request_id':request['request_id'],
+                            'decision':'reject','rule_id':'C-LEASE-INVALID','risk_level':3,
+                            'reason':'Component lease or worker unavailable before joint dispatch',
+                            'hard_review':review}
                 if self._now()>=row['deadline']:raise TimeoutError('Dispatch deadline exceeded during D review')
-                if self._context()!=(row['state_version'],row['episode_id']):raise RuntimeError('State changed during D review')
+                if (self._context()!=(row['state_version'],row['episode_id'])
+                        or self.adapter.step_calls!=row['step_calls']):
+                    raise RuntimeError('State changed during D review')
                 return review
             try:
                 outcome=self.executor.execute_assignment(task,checker,action=joint)
@@ -175,7 +184,8 @@ class JointActionGateway:
     def abort(self,cycle_id,reason='coordinator_cancelled'):
         with self._lock:
             if cycle_id in self._results:return copy.deepcopy(self._results[cycle_id])
-            if cycle_id not in self._rounds:raise ValueError('Unknown cycle')
+            closed=self._valid_open(cycle_id)
+            if closed:return closed
             return self._finish_record(cycle_id,'cancelled',reason=reason)
     def acknowledge_after_reset(self,*,operator,reason):
         with self._lock:

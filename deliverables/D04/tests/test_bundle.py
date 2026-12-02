@@ -2,6 +2,7 @@ from copy import deepcopy
 from pathlib import Path
 import tempfile
 import unittest
+from unittest.mock import patch
 import numpy as np
 import torch
 from l3_system.monitoring.multimodal_model import train_baseline,synthetic_batches
@@ -32,6 +33,19 @@ class BundleTests(unittest.TestCase):
     def test_tampering_rejected_before_checkpoint_load(self):
         (self.root/'text.json').write_text('{}')
         with self.assertRaisesRegex(ValueError,'hash'):self.load()
+    def test_loader_deserializes_the_verified_bytes(self):
+        checkpoint = self.root / 'weights.pt'
+        original_load = torch.load
+
+        def load_after_path_changes(source, **kwargs):
+            checkpoint.write_bytes(b'changed after verification')
+            return original_load(source, **kwargs)
+
+        with patch('l3_system.monitoring.fusion_bundle.torch.load', side_effect=load_after_path_changes):
+            self.load()
+        with self.assertRaisesRegex(ValueError, 'weights.pt fingerprint'):
+            self.load()
+
     def test_wrong_trusted_receipt_rejected(self):
         self.receipt['card_sha256']='0'*64
         with self.assertRaisesRegex(ValueError,'fingerprint'):self.load()

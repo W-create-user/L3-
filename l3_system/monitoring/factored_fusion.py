@@ -3,45 +3,40 @@
 Inputs remain prepared causal batches. This loader never authorizes deployment
 or turns sigmoid logits into a calibrated probability.
 """
-import hashlib,json
+import io,json
 from pathlib import Path
 import numpy as np
 import torch
 from sklearn.feature_extraction.text import TfidfVectorizer
 from sklearn.naive_bayes import MultinomialNB
 from .multimodal_model import FusionBaseline
-from .fusion_bundle import _binding,_versions
-
-def sha(path):return hashlib.sha256(Path(path).read_bytes()).hexdigest()
+from .fusion_bundle import _binding,_verified_bytes,_versions
 
 def load_study_variant(root,*,seed,variant,expected_study_sha256):
     root=Path(root).resolve()
-    if sha(root/'summary.json')!=expected_study_sha256:raise ValueError('trusted study fingerprint differs')
-    report=json.loads((root/'summary.json').read_text())
+    report = json.loads(_verified_bytes(root, 'summary.json', expected_study_sha256))
     run=next((r for r in report['runs'] if r['seed']==seed),None)
     if run is None or variant not in run['variants']:raise ValueError('unknown study model')
     result=run['variants'][variant];receipt=result['private_artifact_receipt']
     directory=(root/f'seed-{seed}'/variant).resolve()
     if not directory.is_relative_to(root):raise ValueError('bundle path escaped study')
-    card_path=directory/'factor_card.json'
-    if sha(card_path)!=receipt['factor_card_sha256']:raise ValueError('factor card changed')
-    card=json.loads(card_path.read_text());_binding(card['binding'])
+    card = json.loads(_verified_bytes(directory, 'factor_card.json', receipt['factor_card_sha256']))
+    _binding(card['binding'])
     if (card['schema_version']!='D04FactoredBundle/1.0' or card['original_versions']!=_versions()
             or card['binding']!=report['config']['binding'] or card['deployment_authorized'] is not False):
         raise ValueError('bundle semantics/version changed')
-    shared=root/'shared_visual.pt'
-    for path,want in [(shared,card['shared_visual_sha256']),(directory/'heads.pt',card['heads_sha256']),
-                      (directory/'text.json',card['text_sha256'])]:
-        if sha(path)!=want:raise ValueError('factored bundle bytes changed')
-    text=json.loads((directory/'text.json').read_text());parameters=text['parameters']
+    shared = _verified_bytes(root, 'shared_visual.pt', card['shared_visual_sha256'])
+    heads_bytes = _verified_bytes(directory, 'heads.pt', card['heads_sha256'])
+    text = json.loads(_verified_bytes(directory, 'text.json', card['text_sha256']))
+    parameters = text['parameters']
     parameters['ngram_range']=tuple(parameters['ngram_range'])
     vocabulary=text['vocabulary']
     if not 1<=len(vocabulary)<=256 or sorted(vocabulary.values())!=list(range(len(vocabulary))):
         raise ValueError('invalid vocabulary')
     rv=TfidfVectorizer(vocabulary=vocabulary,**parameters);rv.idf_=np.asarray(text['idf'],dtype=float)
     model=FusionBaseline(len(vocabulary),card['mode'],width=card['width'],
-        visual_state=torch.load(shared,map_location='cpu',weights_only=True))
-    heads=torch.load(directory/'heads.pt',map_location='cpu',weights_only=True)
+        visual_state=torch.load(io.BytesIO(shared),map_location='cpu',weights_only=True))
+    heads=torch.load(io.BytesIO(heads_bytes),map_location='cpu',weights_only=True)
     if any(not torch.isfinite(t).all() for t in heads.values()):raise ValueError('nonfinite trained tensor')
     missing,unexpected=model.load_state_dict(heads,strict=False)
     if unexpected or any(not k.startswith('vision.') or k.startswith('vision.fc.') for k in missing):

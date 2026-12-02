@@ -2,6 +2,7 @@
 
 import argparse
 import hashlib
+from importlib import metadata
 import json
 import os
 from pathlib import Path
@@ -15,6 +16,8 @@ ROOT = Path(__file__).resolve().parents[1]
 
 
 def cases(output, profile):
+    if profile == "closeout":
+        yield "dependencies", ("-m", "pip", "check")
     yield "contracts", ("-m", "unittest", "discover", "-s", "l3_system/tests", "-t", ".")
     yield "docs", ("-m", "experiments.check_docs")
     yield "atropine", ("main.py", "--cycles", "3", "--output", str(output / "atropine"))
@@ -38,6 +41,37 @@ def cases(output, profile):
     yield "mab-target-revision", ("-m", "experiments.verify_requirements_repair", "--output", str(output / "mab-target-revision"))
     yield "mab-operator-interruption", ("-m", "experiments.verify_operator_interruption", "--output", str(output / "mab-operator-interruption"))
 
+    if profile != "closeout":
+        return
+    yield "a07-freeze", ("-m", "experiments.freeze_a07_candidate", "--output", str(output / "a07-freeze"))
+    yield "a07-zmq", ("-m", "experiments.verify_a07_integration", "--require-zmq", "--manifest",
+                      str(output / "a07-freeze/manifest.json"), "--output", str(output / "a07-zmq"))
+    yield "c-public", ("-m", "deliverables.C10.acceptance", "--out", str(output / "c-public"))
+    yield "mab-cnp", ("-m", "experiments.verify_mab_cnp_orchestration", "--output", str(output / "mab-cnp"))
+    yield "mab-dispatch", ("-m", "experiments.verify_mab_cnp_failover", "--output", str(output / "mab-dispatch"))
+    for case, option, timeout in (
+        ("mab-four-process", (), "2000"),
+        ("mab-four-process-goal", ("--numeric-goal",), "2000"),
+        ("mab-four-process-late", ("--lost-reply",), "1200"),
+        ("mab-four-process-owner-exit", ("--owner-exit",), "1200"),
+    ):
+        yield case, ("-m", "deliverables.C10.live", "--backend", "mab", "--timeout-ms", timeout,
+                     *option, "--out", str(output / case))
+    yield "d-public-tests", ("-m", "deliverables.D10.verify", "--d-only", "--output", str(output / "d-public-tests"))
+    yield "d24-public", ("-m", "deliverables.D07.scripts.run_mab_paired", "--output", str(output / "d24-public"))
+    yield "d24-audit", ("-m", "l3_system.monitoring.mab_comparison_audit", "--source-root", str(ROOT),
+                        "--root", str(output / "d24-public"), "--output", str(output / "d24-audit.json"))
+    yield "a08-public", ("-m", "experiments.verify_a08_public", "--output", str(output / "a08-public"))
+
+
+def checked_d24_report(output):
+    audit_path = output / "d24-audit.json"
+    audit = json.loads(audit_path.read_text(encoding="utf-8"))
+    if (audit["planned_runs"] != 90 or audit["successful_runs"] != 90
+            or audit["verified_initial_state_pairs"] != 30
+            or audit["unverified_native_step_calls"] != 0):
+        raise ValueError("D24 public regression failed the expected 90/90 verified matched runs")
+
 
 def run(output, profile):
     output = output.resolve()
@@ -55,6 +89,12 @@ def run(output, profile):
                     stdout=stream, stderr=subprocess.STDOUT, timeout=180, check=False,
                 )
                 exit_code = result.returncode
+                if name == "d24-audit" and exit_code == 0:
+                    try:
+                        checked_d24_report(output)
+                    except (OSError, ValueError, KeyError) as error:
+                        exit_code = 1
+                        stream.write(f"\n{error}\n".encode())
             except subprocess.TimeoutExpired:
                 exit_code = 124
                 stream.write(b"\nRelease check reached its 180-second limit.\n")
@@ -64,9 +104,10 @@ def run(output, profile):
         print(f"{name}: {'PASS' if exit_code == 0 else 'FAIL'} ({entry['wall_seconds']} s)", flush=True)
     success = all(entry["exit_code"] == 0 for entry in results)
     commit = subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=ROOT, text=True).strip()
+    dependencies = sorted({(d.metadata["Name"], d.version) for d in metadata.distributions()})
     (output / "report.json").write_text(
         json.dumps({"commit": commit, "source_evidence": sources,
-                    "python": sys.version.split()[0], "profile": profile,
+                    "python": sys.version.split()[0], "installed_packages": dict(dependencies), "profile": profile,
                     "public_simulation_only": True, "blind_holdout_executed": False,
                     "passed": success, "cases": results}, indent=2) + "\n",
         encoding="utf-8",
@@ -80,7 +121,7 @@ def run(output, profile):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--output", required=True, type=Path)
-    parser.add_argument("--profile", choices=("local", "full"), default="full")
+    parser.add_argument("--profile", choices=("local", "full", "closeout"), default="full")
     args = parser.parse_args()
     if not run(args.output, args.profile):
         raise SystemExit(1)

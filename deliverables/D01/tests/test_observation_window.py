@@ -61,6 +61,13 @@ class ObservationWindowTests(unittest.TestCase):
         request={'task_id':'fixture','action':[0.]*4,'state_version':3}
         self.assertEqual(monitor.check_request(request,[3.]*39)['decision'],'reject')
         self.fill();self.assertEqual(monitor.check_request(request,[3.]*39)['decision'],'pass')
+        self.assertEqual(monitor.check_request({**request, 'episode_id': 'other'}, [3.]*39)['decision'], 'reject')
+        def score_after_episode_changes(_window):
+            live['episode_id'] = 'new'
+            return {'anomalous': False}
+        detector.score = score_after_episode_changes
+        self.assertEqual(monitor.check_request(request, [3.]*39)['decision'], 'reject')
+        live['episode_id'] = 'e1'
         live['state_version']=4;request['state_version']=4
         self.assertEqual(monitor.check_request(request,[3.]*39)['decision'],'reject')
         self.assertEqual(adapter.step_calls,0)
