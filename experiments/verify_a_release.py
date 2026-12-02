@@ -47,6 +47,13 @@ def cases(output, profile):
     yield "a07-zmq", ("-m", "experiments.verify_a07_integration", "--require-zmq", "--manifest",
                       str(output / "a07-freeze/manifest.json"), "--output", str(output / "a07-zmq"))
     yield "c-public", ("-m", "deliverables.C10.acceptance", "--out", str(output / "c-public"))
+    for case, module in (
+        ("b03-b04", "verify_b03_b04"),
+        ("b04-control-study", "run_b04_control_study"),
+        ("mab-joint-gateway", "verify_joint_gateway"),
+        ("mab-message-bus-gateway", "verify_message_bus_gateway"),
+    ):
+        yield case, ("-m", f"experiments.{module}", "--output", str(output / case))
     yield "mab-cnp", ("-m", "experiments.verify_mab_cnp_orchestration", "--output", str(output / "mab-cnp"))
     yield "mab-dispatch", ("-m", "experiments.verify_mab_cnp_failover", "--output", str(output / "mab-dispatch"))
     for case, option, timeout in (

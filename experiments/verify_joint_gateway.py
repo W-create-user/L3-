@@ -57,6 +57,16 @@ def main():
             executor.reset(seed=2011);gateway.acknowledge_after_reset(operator='offline-validation',reason='New explicit simulation episode after rejection')
             context=gateway.begin('stale');fill(context);executor.reset(seed=2012);result=gateway.finish('stale');records.append(result)
             require(result['status']=='stale_round' and adapter.step_calls==1,'Stale epoch stepped');checks['stale_round_no_step']=True
+            try:
+                gateway.acknowledge_after_reset(operator='offline-validation', reason='Check unexpected reset')
+            except RuntimeError:
+                require(gateway.takeover_required and adapter.step_calls == 1,
+                        'Stale round did not remain latched')
+            else:
+                raise RuntimeError('The unexpected reset satisfied recovery')
+            executor.reset(seed=2013)
+            gateway.acknowledge_after_reset(operator='offline-validation', reason='New episode after stale round')
+            checks['stale_round_requires_fresh_episode_and_acknowledgement']=True
             wrapper=JointActionResearchEnv(gateway,research_only=True)
             actions={actor:adapter._env.steady_actions[spec['action_indices']] for actor,spec in gateway.partitions.items()}
             result=wrapper.step(actions);records.append(result)
