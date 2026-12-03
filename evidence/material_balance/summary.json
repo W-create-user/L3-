@@ -1,0 +1,33 @@
+{
+  "cases": 5184,
+  "hold_all_locked_at_decision": 15552,
+  "candidate_locked_at_decision": 11583,
+  "confirmed_releases": 3969,
+  "ambiguous_cases_with_release": 1620,
+  "unique_history_only_releases": 2187,
+  "wrong_unlock_control": 7776,
+  "incorrect_releases": 0,
+  "duplicate_terminal_feedback": 0,
+  "process_loss": {
+    "exit_code": 17,
+    "histories": [
+      [
+        0,
+        1,
+        0
+      ],
+      [
+        1,
+        1,
+        0
+      ]
+    ],
+    "released": [
+      "transfer"
+    ],
+    "held": [
+      "drain",
+      "feed"
+    ]
+  }
+}
