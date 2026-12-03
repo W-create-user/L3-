@@ -1,0 +1,29 @@
+{
+  "native_steps": 3,
+  "tolerance_l": 0.001,
+  "rows": [
+    {
+      "case": "steady",
+      "integrated_inlet_l": 1301.3518452644348,
+      "integrated_outlet_l": 1301.3518452644348,
+      "buffer_volume_change_l": 0.0,
+      "sampling_period_min": 60
+    },
+    {
+      "case": "equal_increase",
+      "integrated_inlet_l": 1302.5518655776978,
+      "integrated_outlet_l": 1302.5518655776978,
+      "buffer_volume_change_l": 0.0,
+      "sampling_period_min": 60
+    },
+    {
+      "case": "inlet_only",
+      "integrated_inlet_l": 1302.5518655776978,
+      "integrated_outlet_l": 1301.3518452644348,
+      "buffer_volume_change_l": 1.2000203132648666,
+      "sampling_period_min": 60
+    }
+  ],
+  "independent_flow_meters": false,
+  "unlocks_issued": 0
+}
