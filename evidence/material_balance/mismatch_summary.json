@@ -63,7 +63,17 @@
       "available_channels": 570
     }
   },
-  "outside_model_false_release": [
+  "common_origin": {
+    "cases": 162,
+    "isolated_wrong": 27,
+    "isolated_released": 63,
+    "shared_feed_wrong": 0,
+    "shared_feed_released": 108
+  },
+  "isolated_counterexample": [
     "feed"
+  ],
+  "two_domain_counterexample": [
+    "drain"
   ]
 }

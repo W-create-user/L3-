@@ -48,7 +48,7 @@ def run(path=None):
         safe, leases = setup("trial")
         snap = Snapshot(leases, 6, values)
         barrier = SettledWindow(leases, 6, fenced, settled)
-        decision = reconcile_bounded(safe, "trial", snap, now=6, barrier=barrier)
+        decision = reconcile_bounded(safe, "trial", snap, now=6, barrier=barrier, layout="isolated")
         valid = {EDGES[i] for i, mass in enumerate(actual) if mass == 10 and fenced and settled}
         unlocked = set(EDGES) - safe.active_agent_tasks.keys()
         wrong = set(nominal["proven_complete"]) - valid
@@ -60,7 +60,7 @@ def run(path=None):
                      bounded_unlocked=len(unlocked), baseline_correct=len(valid & set(nominal["proven_complete"])))
         same, ids = setup("trial")
         three = reconcile_bounded(same, "trial", Snapshot(ids, 6, values[:3] + (None, None)),
-                                  now=6, barrier=barrier)
+                                  now=6, barrier=barrier, layout="isolated")
         group.update(old_wrong_with_barrier=len(wrong) if fenced and settled else 0,
                      bounded_three_unlocked=len(three["proven_complete"]),
                      bounded_three_wrong=len(set(three["proven_complete"])-valid))
@@ -73,11 +73,32 @@ def run(path=None):
     # Adversarial outside-envelope example: correlated false signals imitate a full feed.
     sched, ids = setup("common")
     bad = reconcile_bounded(sched, "common", Snapshot(ids, 6, (10, 0, 10, 0, 0)),
-                            now=6, barrier=SettledWindow(ids, 6, True, True))
+                            now=6, barrier=SettledWindow(ids, 6, True, True), layout="isolated")
     check("feed" in bad["proven_complete"], "Expected two-channel counterexample")
+    common = Counter()
+    for doses, bias, noise in product(product((0, 5, 10), repeat=3), (-10, 10), (-1, 0, 1)):
+        raw, actual, _, _ = simulate(doses, "leak")
+        values = tuple(v + noise + (bias if i in (0, 2) else 0) for i, v in enumerate(raw))
+        common.update(cases=1)
+        for layout in ("isolated", "shared_feed"):
+            sched, ids = setup("paired")
+            decision = reconcile_bounded(sched, "paired", Snapshot(ids, 6, values), now=6,
+                                         barrier=SettledWindow(ids, 6, True, True), layout=layout)
+            wrong = [edge for edge in decision["proven_complete"] if actual[EDGES.index(edge)] != 10]
+            if layout == "shared_feed":
+                check(not wrong and tuple(actual) in decision["histories"], "Common origin unsafe")
+            common.update({layout + "_wrong": len(wrong), layout + "_released": len(decision["proven_complete"])})
+            rows.append(dict(mode="common_origin", truth=doses, readings=values, layout=layout,
+                             bias=bias, noise=noise, result=decision))
+    # Two independent origins can still imitate a completed drain under the shared-feed profile.
+    sched, ids = setup("outside")
+    outside = reconcile_bounded(sched, "outside", Snapshot(ids, 6, (0, -10, 0, 0, 10)), now=6,
+                                barrier=SettledWindow(ids, 6, True, True))
+    check("drain" in outside["proven_complete"], "Expected out-of-envelope counterexample")
     if path:
         path.write_text("".join(json.dumps(row) + "\n" for row in rows))
-    return dict(by_mode=counts, outside_model_false_release=bad["proven_complete"])
+    return dict(by_mode=counts, common_origin=common, isolated_counterexample=bad["proven_complete"],
+                two_domain_counterexample=outside["proven_complete"])
 
 
 if __name__ == "__main__":
