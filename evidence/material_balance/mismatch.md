@@ -33,3 +33,7 @@ python -m experiments.verify_a_release --profile closeout --output outputs/misma
 - [基于可观测性的最小传感器选择](https://www.sciencedirect.com/science/article/pii/S0019057826005380)
 - [Certified Control](https://groups.csail.mit.edu/sdg/pubs/2020/certified-control.pdf)
 - [安全仪表系统中的共因故障](https://www.sciencedirect.com/science/article/pii/S0019057899000178)
+
+## 原生 mAb 适用边界
+
+执行 `python -m experiments.verify_mab_balance_observability --output outputs/mab-balance-check`。三次从完全相同的初态出发，通过 B 的执行路径和 D 的审核各推进一步。对照稳态、进出流同时增加 0.02 L/min、仅入口增加 0.02 L/min。原生模型第 17 维裁剪前液位与直径 5 dm 换算器内体积。一个 60 分钟步长中，同幅增加的流量对应额外约 1.20 L 的进口与出口累计量，净库存变化为零，仅增加入口时则增加约 1.20 L。流量来自模型执行动作，未冒充外部独立仪表。仅从库存不能区分这两条历史，因此没有为原生 mAb 自动解除锁。物料可辨识性这一常识本身不构成查新结论。

@@ -44,6 +44,7 @@ def cases(output, profile):
     if profile != "closeout":
         return
     yield "balance-nominal", ("-m", "experiments.verify_balance_recovery")
+    yield "mab-balance-observability", ("-m", "experiments.verify_mab_balance_observability", "--output", str(output / "mab-balance-observability"))
     yield "balance-mismatch", ("-m", "experiments.verify_balance_mismatch", "--traces", str(output / "mismatch.jsonl"))
     yield "a07-freeze", ("-m", "experiments.freeze_a07_candidate", "--output", str(output / "a07-freeze"))
     yield "a07-zmq", ("-m", "experiments.verify_a07_integration", "--require-zmq", "--manifest",
