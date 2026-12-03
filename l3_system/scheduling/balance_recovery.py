@@ -1,6 +1,6 @@
 """Research coordinator for bounded, one-shot transfers in a closed two-tank fixture."""
 from dataclasses import dataclass
-from itertools import product
+from itertools import combinations, product
 from math import isfinite
 
 from l3_system.scheduling.leased_scheduler import LeasedScheduler
@@ -109,16 +109,51 @@ def _allowed(masks, channels):
             if (mismatch & channels).bit_count() <= 1]
 
 
+def minimum_witness(masks, available, edge):
+    """Every incomplete counterhistory must contradict at least two selected origins."""
+    alternatives = [mask for stroke, mask in zip(STROKES, masks) if stroke[edge] < DOSE]
+    indices = [i for i in range(len(METER_NAMES)) if available & (1 << i)]
+    for size in range(2, len(indices) + 1):
+        for subset in combinations(indices, size):
+            selected = sum(1 << i for i in subset)
+            if all((mask & selected).bit_count() >= 2 for mask in alternatives):
+                return list(subset)
+    raise ValueError("Completion lacks a sufficient witness")
+
+
+def verify_witness(snapshot, barrier, proof):
+    """Replay against authoritative full snapshot; subset alone cannot establish consistency."""
+    if (proof.get("model") != "MB2/1" or tuple(proof["leases"]) != snapshot.leases
+            or barrier.leases != snapshot.leases or not proof["tick"] == snapshot.end_tick == barrier.tick
+            or barrier.old_commands_fenced is not True or barrier.queue_empty is not True):
+        return False
+    edge = EDGES.index(proof["edge"])
+    indices = proof["channels"]
+    if (not indices or any(type(i) is not int or not 0 <= i < len(METER_NAMES) for i in indices)
+            or len(set(indices)) != len(indices)):
+        return False
+    if any(snapshot.readings[i] is None for i in indices):
+        return False
+    masks = _fault_masks(snapshot.readings)
+    selected = sum(1 << i for i in indices)
+    return (any(m.bit_count() <= 1 for m in masks)
+            and all(h[edge] == DOSE for h in _allowed(masks, selected)))
+
+
 def reconcile_bounded(scheduler, task_id, snapshot, *, now, barrier):
     awards = _validate_window(scheduler, task_id, snapshot, now, barrier.tick)
     if barrier.leases != snapshot.leases:
         raise ValueError("Barrier belongs to another operation")
     if barrier.old_commands_fenced is not True or barrier.queue_empty is not True:
-        return dict(status="unsettled", histories=[], proven_complete=[])
+        return dict(status="unsettled", histories=[], proven_complete=[], witnesses=[])
     masks = _fault_masks(snapshot.readings)
     available = sum(1 << i for i, v in enumerate(snapshot.readings) if v is not None)
     histories = _allowed(masks, available)
     proven = [i for i in range(3) if histories and all(h[i] == DOSE for h in histories)]
+    proofs = [dict(model="MB2/1", leases=list(snapshot.leases), tick=snapshot.end_tick,
+                   edge=EDGES[i], channels=minimum_witness(masks, available, i)) for i in proven]
+    if not all(verify_witness(snapshot, barrier, proof) for proof in proofs):
+        raise ValueError("Completion evidence failed replay")
     _release(scheduler, awards, proven, now)
     return dict(status="consistent" if histories else "contradiction",
-                histories=histories, proven_complete=[EDGES[i] for i in proven])
+                histories=histories, proven_complete=[EDGES[i] for i in proven], witnesses=proofs)

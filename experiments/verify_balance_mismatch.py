@@ -25,8 +25,10 @@ def simulate(amounts, mode):
         volume[1] += sum(q for t, q in arrivals if t == tick) - drain
         for i, value in enumerate(pulse):
             meters[i] += value
-        if tick == 3 and mode in ("leak", "compound"):
+        if tick == 3 and mode == "leak":
             volume[0] -= 2
+            volume[1] -= 1
+        if tick in (3, 4) and mode == "compound":
             volume[1] -= 1
     queue_empty = not any(t >= 6 and q for t, q in arrivals)
     return [volume[0]-100, volume[1]-100, *meters], meters, not pending_command, queue_empty
@@ -36,7 +38,7 @@ def run(path=None):
     counts = {}
     rows = []
     for amounts, mode, failed, noise, mask in product(product((0, 5, 10), repeat=3),
-            ("nominal", "leak", "compound", "late_command", "late_arrival"),
+            ("no_leak", "leak", "compound", "late_command", "late_arrival"),
             (None, 0, 1, 2, 3, 4), (-1, 1), (31, 7, 19)):
         raw, actual, fenced, settled = simulate(amounts, mode)
         values = tuple(v + noise + (10 if i == failed else 0) if mask & (1 << i) else None
@@ -56,6 +58,16 @@ def run(path=None):
         group = counts.setdefault(mode, Counter())
         group.update(cases=1, nominal_wrong=len(wrong), bounded_wrong=len(unlocked-valid),
                      bounded_unlocked=len(unlocked), baseline_correct=len(valid & set(nominal["proven_complete"])))
+        same, ids = setup("trial")
+        three = reconcile_bounded(same, "trial", Snapshot(ids, 6, values[:3] + (None, None)),
+                                  now=6, barrier=barrier)
+        group.update(old_wrong_with_barrier=len(wrong) if fenced and settled else 0,
+                     bounded_three_unlocked=len(three["proven_complete"]),
+                     bounded_three_wrong=len(set(three["proven_complete"])-valid))
+        check(set(three["proven_complete"]) <= valid, "Three-channel unsafe release")
+        for proof in decision["witnesses"]:
+            group.update(witnesses=1, witness_channels=len(proof["channels"]),
+                         available_channels=sum(v is not None for v in values))
         rows.append(dict(amounts=amounts, mode=mode, failed=failed, noise=noise, mask=mask,
                          readings=values, truth=actual, nominal_wrong=sorted(wrong), result=decision))
     # Adversarial outside-envelope example: correlated false signals imitate a full feed.
